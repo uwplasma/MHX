@@ -5,9 +5,12 @@ on:
   push:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Weekly, so that a new JAX release is tested without a push.
+  schedule:
+    - cron: "23 6 * * 1"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
