@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from mhx.equations.compressible import (
     CompressibleState,
     compressible_nonlinear,
 )
+from mhx.run_loop import run_chunks, stack_states
 from mhx.state.mhd3d import MHD3DTrajectory
 from mhx.time_integrators.low_storage import evolve_if_rk3
 
@@ -238,24 +238,23 @@ def run_compressible(simulation) -> CompressibleResult:
     def nonlinear(state: CompressibleState) -> CompressibleState:
         return compressible_nonlinear(state, params, shape=shape, k=k, mask=mask)
 
-    def program(initial: CompressibleState) -> MHD3DTrajectory:
-        return evolve_if_rk3(
-            initial,
-            nonlinear,
-            zero_decay,
-            dt=simulation.dt,
-            steps=simulation.steps,
-            save_every=simulation.save_every,
+    def advance(state: CompressibleState, steps: int):
+        saved = evolve_if_rk3(
+            state, nonlinear, zero_decay, dt=simulation.dt, steps=steps, save_every=steps
         )
+        state = jax.tree.map(lambda leaf: leaf[-1], saved.states)
+        return state, state, None
 
-    compiled = jax.jit(program)
-    start = time.perf_counter()
-    lowered = compiled.lower(state0).compile()
-    compile_seconds = time.perf_counter() - start
-    start = time.perf_counter()
-    trajectory = lowered(state0)
-    jax.block_until_ready(trajectory)
-    run_seconds = time.perf_counter() - start
+    chunks = run_chunks(
+        advance,
+        state0,
+        state0,
+        dt=simulation.dt,
+        steps=simulation.steps,
+        save_every=simulation.save_every,
+        verbose=simulation.verbose,
+    )
+    trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
 
     final = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
     lnrho = mhd3d.to_physical(final.lnrho_hat[None], shape=shape)[0]
@@ -280,12 +279,12 @@ def run_compressible(simulation) -> CompressibleResult:
         "equilibrium": getattr(type(equilibrium), "name", type(equilibrium).__name__),
     }
     return CompressibleResult(
-        trajectory=MHD3DTrajectory(times=trajectory.times, states=trajectory.states),
+        trajectory=trajectory,
         shape=shape,
         parameters=params,
         config=config,
         diagnostics=diagnostics,
-        compile_seconds=compile_seconds,
-        run_seconds=run_seconds,
+        compile_seconds=chunks.compile_seconds,
+        run_seconds=chunks.run_seconds,
         device_count=1,
     )
