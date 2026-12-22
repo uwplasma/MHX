@@ -63,9 +63,16 @@ def run_chunks(
 
     stride = min(save_every, steps)
     counts = [stride] * (steps // stride) + [steps % stride] * bool(steps % stride)
+    # A chunk returns its carry with the sharding it received, because the next
+    # compiled chunk accepts no other.
+    carry = jax.tree.map(jnp.asarray, carry)
+    shardings = jax.tree.map(lambda leaf: leaf.sharding, carry)
+    program = jax.jit(
+        chunk, static_argnums=1, out_shardings=(shardings, None, None, None, None)
+    )
     start = time.perf_counter()
     executables = {
-        count: jax.jit(chunk, static_argnums=1).lower(carry, count).compile()
+        count: program.lower(carry, count).compile()
         for count in sorted(set(counts))
     }
     limit = float(jax.jit(stable_dt)(initial_state)) if stable_dt else math.inf
