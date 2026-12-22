@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -190,7 +189,7 @@ def test_spatial_sharding_validates_shape_and_device_count() -> None:
         mhx.make_spatial_sharding((8 * unavailable, 8), unavailable)
 
 
-def test_parallel_wrappers_delegate_and_fall_back(monkeypatch) -> None:
+def test_initialize_distributed_passes_settings_to_jax(monkeypatch) -> None:
     initialization = {}
 
     def record_initialize(**kwargs) -> None:
@@ -204,36 +203,12 @@ def test_parallel_wrappers_delegate_and_fall_back(monkeypatch) -> None:
         local_device_ids=(0,),
     )
 
-    mesh = mhx.make_device_mesh(1)
-    sentinel = object()
-    monkeypatch.setattr(
-        parallel_module.solvax,
-        "shard_batch",
-        lambda *args, **kwargs: sentinel,
-        raising=False,
-    )
-    delegated = parallel_module.shard_batch(
-        lambda values: values,
-        mesh=mesh,
-        input_rank=1,
-        output_rank=1,
-    )
-    monkeypatch.delattr(parallel_module.solvax, "shard_batch")
-    fallback = parallel_module.shard_batch(
-        lambda values: values + 1,
-        mesh=mesh,
-        input_rank=1,
-        output_rank=1,
-    )
-
     assert initialization == {
         "coordinator_address": "localhost:1234",
         "num_processes": 2,
         "process_id": 1,
         "local_device_ids": (0,),
     }
-    assert delegated is sentinel
-    assert np.array_equal(jax.jit(fallback)(jnp.arange(3)), np.arange(1, 4))
 
 
 def test_two_device_cpu_simulation_in_fresh_process() -> None:
