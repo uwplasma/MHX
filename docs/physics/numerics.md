@@ -21,7 +21,9 @@ $$
 
 with integer mode numbers $m$ and $n$. MHX computes transforms with
 `jax.numpy.fft` and keeps both evolving fields in Fourier space between
-steps. Derivatives are diagonal there:
+steps. The fields are real, so the last axis holds only the modes $n \ge 0$.
+A sum over modes needs the weights of `mhx.numerics.spectral.parseval_weight`,
+which count the conjugate modes. Derivatives are diagonal there:
 
 $$
 \widehat{\partial_x f}_{\mathbf{k}} = i k_x \hat f_{\mathbf{k}}, \qquad
@@ -213,6 +215,7 @@ import math
 
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral, to_spectral_state
 from mhx.grids import CartesianGrid
+from mhx.numerics.spectral import parseval_weight
 from mhx.physics import CosineTearingEquilibrium
 from mhx.state import ReducedMHDParams
 from mhx.time_integrators import evolve_rk4
@@ -229,10 +232,12 @@ def loss(resistivity):
     params = ReducedMHDParams(resistivity=resistivity, viscosity=5e-3)
 
     def rhs(state):
-        return reduced_mhd_rhs_spectral(state, params, lengths=grid.lengths)
+        return reduced_mhd_rhs_spectral(
+            state, params, lengths=grid.lengths, ny=grid.shape[1]
+        )
 
     trajectory = evolve_rk4(state0, rhs, dt=2e-2, steps=20, save_every=20)
-    return jnp.sum(jnp.abs(trajectory.states.psi[-1]) ** 2)
+    return jnp.sum(parseval_weight(grid.shape) * jnp.abs(trajectory.states.psi[-1]) ** 2)
 
 
 value, gradient = jax.value_and_grad(loss)(jnp.asarray(5e-3))
