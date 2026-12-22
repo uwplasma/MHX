@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import time
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -17,6 +17,7 @@ from rich.table import Table
 
 from mhx.equations import mhd3d
 from mhx.numerics.spectral.pfft import shard_spectral
+from mhx.run_loop import require_finite_energy, run_chunks, stack_states
 from mhx.state.mhd3d import MHD3DParams, MHD3DState, MHD3DTrajectory
 from mhx.time_integrators.exponential import evolve_etdrk4
 from mhx.time_integrators.low_storage import evolve_if_rk3
@@ -247,30 +248,42 @@ def run_mhd3d(simulation) -> MHD3DResult:
                 lambda r, f: r + f, forced_nonlinear(state), forcing
             )
 
-    evolve = {"if_rk3": evolve_if_rk3, "etdrk4": evolve_etdrk4}[
-        simulation.integrator
-    ]
-    steps = simulation.steps
+    # The integrating factor treats diffusion exactly, so only waves limit the
+    # step. ``stability`` is the integrator's limit on the imaginary axis.
+    evolve, stability = {
+        "if_rk3": (evolve_if_rk3, math.sqrt(3.0)),
+        "etdrk4": (evolve_etdrk4, 2.0 * math.sqrt(2.0)),
+    }[simulation.integrator]
 
-    def program(initial: MHD3DState) -> MHD3DTrajectory:
-        return evolve(
-            initial,
-            nonlinear,
-            decay,
-            dt=simulation.dt,
-            steps=steps,
-            save_every=simulation.save_every,
-        )
+    def advance(state: MHD3DState, steps: int):
+        saved = evolve(state, nonlinear, decay, dt=simulation.dt, steps=steps, save_every=steps)
+        state = jax.tree.map(lambda leaf: leaf[-1], saved.states)
+        return state, state, None
 
-    compiled = jax.jit(program)
-    start = time.perf_counter()
-    lowered = compiled.lower(state0).compile()
-    compile_seconds = time.perf_counter() - start
+    k_max = jnp.asarray(
+        [2.0 * math.pi * (n // 3) / length for n, length in zip(shape, lengths, strict=True)]
+    )
 
-    start = time.perf_counter()
-    trajectory = lowered(state0)
-    jax.block_until_ready(trajectory)
-    run_seconds = time.perf_counter() - start
+    def stable_dt(state: MHD3DState) -> Array:
+        v = mhd3d.to_physical(state.v_hat, shape=shape, mesh=mesh)
+        b = mhd3d.to_physical(state.b_hat, shape=shape, mesh=mesh)
+        b = b + jnp.asarray(params.guide_field)[:, None, None, None]
+        rate = jnp.maximum(
+            jnp.tensordot(k_max, jnp.abs(v + b), 1), jnp.tensordot(k_max, jnp.abs(v - b), 1)
+        ).max()
+        return stability / rate
+
+    chunks = run_chunks(
+        advance,
+        state0,
+        state0,
+        dt=simulation.dt,
+        steps=simulation.steps,
+        save_every=simulation.save_every,
+        stable_dt=stable_dt,
+        verbose=simulation.verbose,
+    )
+    trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
 
     initial_energy = mhd3d.energies(state0, shape=shape)
     final_state = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
@@ -288,6 +301,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
             mhd3d.divergence_linf(final_state.v_hat, k)
         ),
     }
+    require_finite_energy(diagnostics["final_total_energy"])
     config = {
         "equations": "mhd3d",
         "shape": list(shape),
@@ -305,7 +319,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
         parameters=params,
         config=config,
         diagnostics=diagnostics,
-        compile_seconds=compile_seconds,
-        run_seconds=run_seconds,
+        compile_seconds=chunks.compile_seconds,
+        run_seconds=chunks.run_seconds,
         device_count=device_count,
     )

@@ -65,3 +65,12 @@ def test_mhd3d_shape_and_equilibrium_validation() -> None:
 def test_reduced_mhd_rejects_three_dimensional_shapes() -> None:
     with pytest.raises(ValueError, match="two grid sizes"):
         mhx.Simulation(shape=(8, 8, 8))
+
+
+@pytest.mark.parametrize("integrator", ["if_rk3", "etdrk4"])
+def test_mhd3d_raises_on_non_finite_fields(integrator) -> None:
+    with (
+        pytest.warns(RuntimeWarning, match="estimated stability limit"),
+        pytest.raises(FloatingPointError, match="non-finite fields at step"),
+    ):
+        make_simulation(integrator=integrator, dt=1.0, t_end=40.0, save_every=5).run()

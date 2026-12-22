@@ -104,14 +104,19 @@ retained.
 
 Two limits constrain $\Delta t$:
 
-1. **Advection.** The fastest wave is the Alfvén wave on the sharpest
-   resolved scale. Keep $\Delta t \lesssim \Delta x / \max(|v|, |B_\perp|)$
-   with $\Delta x = L_x/N_x$.
-2. **Diffusion.** Explicit stability requires
-   $\Delta t\,\max(\eta,\nu)\,k_{\max}^2 \lesssim 2.8$ for RK4, where
-   $k_{\max}$ is the largest dealiased wavenumber. The limit scales as
-   $\Delta x^2/\max(\eta,\nu)$. The `hyper_resistivity` term scales as
-   $\Delta x^4/\eta_4$ and limits the step first when active.
+1. **Waves.** At a point with flow $v$ and field $B_\perp$, waves have
+   frequency $k\cdot(v\pm B_\perp)$. RK4 is stable for
+   $\Delta t\,\max|k\cdot(v\pm B_\perp)| < 2\sqrt2$, with $k$ up to the
+   dealiasing cutoff. The fields vary in space, so this is an estimate: a run
+   above it warns.
+2. **Diffusion.** RK4 needs $\Delta t\,\max(\eta,\nu)\,k_{\max}^2 < 2.785$,
+   where $k_{\max}$ is the shortest wave of the grid, since the filter does not
+   act on diffusion. This limit is exact, and MHX rejects a larger step. The
+   `hyper_resistivity` term scales as $\Delta x^4/\eta_4$, limits the step
+   first when active, and is not checked.
+
+`Simulation.run` checks each saved state and raises `FloatingPointError` when
+the fields stop being finite.
 
 The default `dt=2.0e-2` at $64^2$ resolution satisfies both limits with
 margin for the default equilibrium. Halve the step when you double the
