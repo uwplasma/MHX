@@ -20,7 +20,8 @@ def test_runtime_dependencies_are_unpinned_and_solvax_is_required() -> None:
     assert "matplotlib" in names
     for dependency in dependencies:
         package = dependency.split(";", maxsplit=1)[0].strip()
-        assert not re.search(r"[<>=!~]", package), dependency
+        # An exclusion (!=) of a broken release is allowed; a bound or a pin is not.
+        assert not re.search(r"[<>~]|==", package), dependency
 
 
 def test_optional_dependencies_have_three_clear_groups() -> None:
