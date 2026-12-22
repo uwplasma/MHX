@@ -26,7 +26,8 @@ classifiers = [
 ]
 dependencies = [
   "imageio",
-  "jax",
+  # The excluded releases can hang on the CPU in batched linear solves.
+  "jax!=0.10.*,!=0.11.0.*",
   "jaxtyping",
   "matplotlib",
   "numpy",

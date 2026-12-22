@@ -17,13 +17,12 @@ command-line tools.
 
 ## GPU install
 
-Install the accelerator-specific JAX wheel before MHX, following the
+Install the accelerator-specific JAX wheel and MHX in one command, following the
 [JAX installation guide](https://docs.jax.dev/en/latest/installation.html).
 For a CUDA machine:
 
 ```bash
-python -m pip install -U "jax[cuda13]"
-python -m pip install .
+python -m pip install -U . "jax[cuda13]!=0.10.*,!=0.11.0.*"
 ```
 
 MHX never pins `jaxlib`. The JAX wheel you install decides the backend.

@@ -5,7 +5,7 @@ Short answers to the failures new users hit first.
 ## JAX installs but only sees the CPU
 
 Install the accelerator wheel for your platform, for example
-`pip install -U "jax[cuda13]"`, then confirm with:
+`pip install -U "jax[cuda13]!=0.10.*,!=0.11.0.*"`, then confirm with:
 
 ```python
 import jax
