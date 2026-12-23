@@ -54,20 +54,22 @@ def _phi_factors(decay_leaf: jax.Array, dt: float) -> tuple[jax.Array, ...]:
     return exp_z, exp_half, q, f1, f2, f3
 
 
-def etdrk4_step(
-    state: MHD3DState,
-    nonlinear: Callable[[MHD3DState], MHD3DState],
-    decay: MHD3DState,
-    dt: float,
-) -> MHD3DState:
-    """Advance one Cox--Matthews ETDRK4 step with diagonal dissipation."""
+def _etdrk4_factors(decay: MHD3DState, dt: float) -> tuple[MHD3DState, ...]:
+    """Precompute ``(E, E2, Q, f1, f2, f3)`` for a fixed ``(decay, dt)``."""
     factors_v = _phi_factors(decay.v_hat, dt)
     factors_b = _phi_factors(decay.b_hat, dt)
+    return tuple(
+        MHD3DState(v_hat=factors_v[i], b_hat=factors_b[i]) for i in range(6)
+    )
 
-    def pick(index: int) -> MHD3DState:
-        return MHD3DState(v_hat=factors_v[index], b_hat=factors_b[index])
 
-    exp_full, exp_half, phi_half, f1, f2, f3 = (pick(i) for i in range(6))
+def _etdrk4_step_with_factors(
+    state: MHD3DState,
+    nonlinear: Callable[[MHD3DState], MHD3DState],
+    factors: tuple[MHD3DState, ...],
+) -> MHD3DState:
+    """Advance one Cox--Matthews ETDRK4 step using precomputed phi factors."""
+    exp_full, exp_half, phi_half, f1, f2, f3 = factors
 
     def mul(left: MHD3DState, right: MHD3DState) -> MHD3DState:
         return jax.tree.map(jnp.multiply, left, right)
@@ -89,6 +91,16 @@ def etdrk4_step(
     return add(mul(exp_full, state), add(term1, add(term2, term3)))
 
 
+def etdrk4_step(
+    state: MHD3DState,
+    nonlinear: Callable[[MHD3DState], MHD3DState],
+    decay: MHD3DState,
+    dt: float,
+) -> MHD3DState:
+    """Advance one Cox--Matthews ETDRK4 step with diagonal dissipation."""
+    return _etdrk4_step_with_factors(state, nonlinear, _etdrk4_factors(decay, dt))
+
+
 def evolve_etdrk4(
     state0: MHD3DState,
     nonlinear: Callable[[MHD3DState], MHD3DState],
@@ -108,10 +120,13 @@ def evolve_etdrk4(
         raise ValueError("save_every must be at least 1")
 
     chunks, remainder = divmod(steps, save_every)
+    # ``dt`` and ``decay`` are fixed across the scan, so evaluate the
+    # 32-point Kassam--Trefethen contour integrals once before scanning.
+    factors = _etdrk4_factors(decay, dt)
 
     def advance(state: MHD3DState, count: int) -> MHD3DState:
         def body(carry: MHD3DState, _: None) -> tuple[MHD3DState, None]:
-            return etdrk4_step(carry, nonlinear, decay, dt), None
+            return _etdrk4_step_with_factors(carry, nonlinear, factors), None
 
         advanced, _ = jax.lax.scan(body, state, None, length=count)
         return advanced
