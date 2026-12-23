@@ -201,17 +201,15 @@ every global device. Its case count must divide evenly over devices and
 processes. Every process must enter array-gathering calls such as
 `EnsembleResult.plot` and `EnsembleResult.save`. Only process 0 writes files.
 
-The benchmark command writes a larger timing record:
+To write a multi-sample timing record with raw per-sample run times, medians,
+device metadata, and a scaling plot, run the checked strong-scaling script:
 
 ```bash
-mhx benchmark timing \
-  --outdir outputs/benchmarks/timing \
-  --repeats 3 \
-  --warmups 1
+python examples/gallery/06_strong_scaling.py
 ```
 
-It writes raw samples, summary values, environment data, a figure, and a
-manifest.
+It writes `measurements.json` and `strong_scaling.png` under
+`outputs/gallery/strong_scaling_<platform>`.
 
 ### Reduce run time
 
