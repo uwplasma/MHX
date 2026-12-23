@@ -67,13 +67,24 @@ def compressible_nonlinear(
     mesh: Mesh | None = None,
 ) -> CompressibleState:
     """Return the full explicit right-hand side, dealiased."""
-    lnrho = pifft3(state.lnrho_hat, shape=shape, mesh=mesh)
-    fields_hat = jnp.stack((state.u_hat, state.b_hat, curl_hat(state.b_hat, k)))
+    fields_hat = jnp.concatenate(
+        (
+            state.lnrho_hat[None],
+            state.u_hat,
+            state.b_hat,
+            curl_hat(state.b_hat, k),
+            1j * k * state.lnrho_hat[None],
+            curl_hat(state.u_hat, k),
+        ),
+        axis=0,
+    )
     fields = pifft3(fields_hat, shape=shape, mesh=mesh)
-    velocity, magnetic, current = fields
-
-    grad_lnrho = pifft3(1j * k * state.lnrho_hat[None], shape=shape, mesh=mesh)
-    vorticity = pifft3(curl_hat(state.u_hat, k), shape=shape, mesh=mesh)
+    lnrho = fields[0]
+    velocity = fields[1:4]
+    magnetic = fields[4:7]
+    current = fields[7:10]
+    grad_lnrho = fields[10:13]
+    vorticity = fields[13:16]
 
     guide = jnp.asarray(params.guide_field, dtype=fields.dtype)
     total_b = magnetic + guide[:, None, None, None]

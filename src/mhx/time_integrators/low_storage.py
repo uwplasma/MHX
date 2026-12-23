@@ -33,6 +33,61 @@ def _exp_factor(decay: MHD3DState, time: float | jax.Array) -> MHD3DState:
     return jax.tree.map(lambda rate: jnp.exp(-rate * time), decay)
 
 
+def _if_rk3_factors(
+    decay: StateT,
+    dt: float,
+) -> tuple[tuple[tuple[StateT | None, StateT | None], ...], StateT]:
+    """Precompute stage and full-step integrating factors for fixed ``dt``."""
+    # Clip decay rates so the backward exponentials stay finite.
+    # Modes with ``rate * dt > 30`` are killed in one step
+    # (``exp(-30) ≈ 1e-13``); the exact integrating-factor
+    # treatment is numerically unnecessary there and the raw
+    # ``exp(+rate * dt)`` would overflow for hyper-dissipation.
+    safe_decay = jax.tree.map(
+        lambda r: jnp.where(r * dt > 30.0, 30.0 / dt, r), decay
+    )
+    stage_factors = tuple(
+        (None, None)
+        if c_i == 0.0
+        else (
+            _exp_factor(safe_decay, c_i * dt),
+            jax.tree.map(
+                lambda rate, c=c_i: jnp.exp(rate * c * dt), safe_decay
+            ),
+        )
+        for c_i in _C
+    )
+    final_factor = _exp_factor(safe_decay, dt)
+    return stage_factors, final_factor
+
+
+def _if_rk3_step_with_factors(
+    state: StateT,
+    nonlinear: Callable[[StateT], StateT],
+    dt: float,
+    stage_factors: tuple[tuple[StateT | None, StateT | None], ...],
+    final_factor: StateT,
+) -> StateT:
+    """Advance one Williamson IF-RK3 step using precomputed factors."""
+    w = state
+    q: StateT | None = None
+    for a_i, b_i, (forward, backward) in zip(
+        _A, _B, stage_factors, strict=True
+    ):
+        rhs = (
+            nonlinear(w)
+            if forward is None
+            else _scale(nonlinear(_scale(w, forward)), backward)
+        )
+        q = (
+            jax.tree.map(lambda rr: dt * rr, rhs)
+            if q is None or a_i == 0.0
+            else jax.tree.map(lambda qq, rr, a=a_i: a * qq + dt * rr, q, rhs)
+        )
+        w = jax.tree.map(lambda ww, qq, b=b_i: ww + b * qq, w, q)
+    return _scale(w, final_factor)
+
+
 def if_rk3_step(
     state: MHD3DState,
     nonlinear: Callable[[MHD3DState], MHD3DState],
@@ -51,25 +106,10 @@ def if_rk3_step(
     Returns:
         The state one step later. Pure dissipation is integrated exactly.
     """
-    w = state
-    q = jax.tree.map(jnp.zeros_like, state)
-    # Clip decay rates so the backward exponentials stay finite.
-    # Modes with ``rate * dt > 30`` are killed in one step
-    # (``exp(-30) ≈ 1e-13``); the exact integrating-factor
-    # treatment is numerically unnecessary there and the raw
-    # ``exp(+rate * dt)`` would overflow for hyper-dissipation.
-    safe_decay = jax.tree.map(
-        lambda r: jnp.where(r * dt > 30.0, 30.0 / dt, r), decay
+    stage_factors, final_factor = _if_rk3_factors(decay, dt)
+    return _if_rk3_step_with_factors(
+        state, nonlinear, dt, stage_factors, final_factor
     )
-    for a_i, b_i, c_i in zip(_A, _B, _C, strict=True):
-        forward = _exp_factor(safe_decay, c_i * dt)
-        backward = jax.tree.map(
-            lambda rate, c=c_i: jnp.exp(rate * c * dt), safe_decay
-        )
-        rhs = _scale(nonlinear(_scale(w, forward)), backward)
-        q = jax.tree.map(lambda qq, rr, a=a_i: a * qq + dt * rr, q, rhs)
-        w = jax.tree.map(lambda ww, qq, b=b_i: ww + b * qq, w, q)
-    return _scale(w, _exp_factor(safe_decay, dt))
 
 
 def evolve_if_rk3(
@@ -95,10 +135,18 @@ def evolve_if_rk3(
         raise ValueError("save_every must be at least 1")
 
     chunks, remainder = divmod(steps, save_every)
+    # ``dt`` and ``decay`` are fixed across the scan, so precompute the
+    # exponential integrating factors once outside the step loop.
+    stage_factors, final_factor = _if_rk3_factors(decay, dt)
 
     def advance(state: MHD3DState, count: int) -> MHD3DState:
         def body(carry: MHD3DState, _: None) -> tuple[MHD3DState, None]:
-            return if_rk3_step(carry, nonlinear, decay, dt), None
+            return (
+                _if_rk3_step_with_factors(
+                    carry, nonlinear, dt, stage_factors, final_factor
+                ),
+                None,
+            )
 
         advanced, _ = jax.lax.scan(body, state, None, length=count)
         return advanced
