@@ -15,11 +15,12 @@ import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec
 from rich.console import Console
 from rich.table import Table
+from solvax import shard_batch
 
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral
 from mhx.grids import CartesianGrid
 from mhx.io import write_reduced_mhd_trajectory_npz
-from mhx.parallel import make_device_mesh, shard_batch
+from mhx.parallel import make_device_mesh
 from mhx.physics import Equilibrium
 from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
 from mhx.time_integrators import evolve_rk4

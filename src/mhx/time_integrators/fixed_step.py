@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any, TypeVar
 
@@ -11,6 +12,33 @@ import jax.numpy as jnp
 from mhx.state import ReducedMHDTrajectory
 
 StateT = TypeVar("StateT")
+
+
+def checkpointed_steps(
+    step: Callable[[StateT], StateT], state: StateT, count: int, checkpoint: bool = False
+) -> StateT:
+    """Apply ``step`` ``count`` times, with ``jax.checkpoint`` blocks of about sqrt(count).
+
+    Reverse mode then stores one state per block and recomputes the block, so
+    its memory grows as ``sqrt(count)`` instead of ``count``, for about one
+    extra forward pass. ``checkpoint=False`` stores every step.
+    """
+
+    def body(carry: StateT, _: Any) -> tuple[StateT, None]:
+        return step(carry), None
+
+    if not checkpoint:
+        return jax.lax.scan(body, state, None, length=count)[0]
+
+    block = math.isqrt(count)
+    blocks, tail = divmod(count, block)
+
+    @jax.checkpoint
+    def block_body(carry: StateT, _: Any) -> tuple[StateT, None]:
+        return jax.lax.scan(body, carry, None, length=block)[0], None
+
+    state = jax.lax.scan(block_body, state, None, length=blocks)[0]
+    return jax.lax.scan(body, state, None, length=tail)[0] if tail else state
 
 
 def _tree_add(left: StateT, right: StateT) -> StateT:
@@ -97,6 +125,7 @@ def evolve_rk4(
     steps: int,
     save_every: int = 1,
     t0: float = 0.0,
+    checkpoint: bool = False,
 ) -> ReducedMHDTrajectory:
     """Evolve a state with RK4 and retain selected steps.
 
@@ -113,6 +142,8 @@ def evolve_rk4(
         steps: Number of time steps.
         save_every: Retain a state after this many steps.
         t0: Initial time.
+        checkpoint: Recompute blocks of steps in reverse mode, see
+            :func:`checkpointed_steps`.
 
     Returns:
         Saved times and states.
@@ -127,13 +158,12 @@ def evolve_rk4(
     full_saved_count = steps // stride
     remainder = steps % stride
 
-    def inner_step(carry: StateT, step_index: Any) -> tuple[StateT, None]:
-        del step_index
-        return rk4_step(carry, rhs, dt), None
+    def advance(carry: StateT, length: int) -> StateT:
+        return checkpointed_steps(lambda state: rk4_step(state, rhs, dt), carry, length, checkpoint)
 
     def saved_step(carry: StateT, save_index: Any) -> tuple[StateT, StateT]:
         del save_index
-        next_state, _ = jax.lax.scan(inner_step, carry, None, length=stride)
+        next_state = advance(carry, stride)
         return next_state, next_state
 
     final_state, saved_states = jax.lax.scan(
@@ -143,7 +173,7 @@ def evolve_rk4(
     )
     step_numbers = stride * jnp.arange(1, full_saved_count + 1)
     if remainder:
-        final_state, _ = jax.lax.scan(inner_step, final_state, None, length=remainder)
+        final_state = advance(final_state, remainder)
         saved_states = jax.tree.map(
             lambda saved, final: jnp.concatenate((saved, final[None, ...]), axis=0),
             saved_states,
