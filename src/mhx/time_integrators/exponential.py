@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 
 from mhx.state.mhd3d import MHD3DState, MHD3DTrajectory
+from mhx.time_integrators.fixed_step import checkpointed_steps
 
 
 def _phi_factors(decay_leaf: jax.Array, dt: float) -> tuple[jax.Array, ...]:
@@ -110,6 +111,7 @@ def evolve_etdrk4(
     steps: int,
     save_every: int = 1,
     t0: float = 0.0,
+    checkpoint: bool = False,
 ) -> MHD3DTrajectory:
     """Evolve with :func:`etdrk4_step`, mirroring ``evolve_if_rk3``."""
     if steps < 1:
@@ -125,11 +127,12 @@ def evolve_etdrk4(
     factors = _etdrk4_factors(decay, dt)
 
     def advance(state: MHD3DState, count: int) -> MHD3DState:
-        def body(carry: MHD3DState, _: None) -> tuple[MHD3DState, None]:
-            return _etdrk4_step_with_factors(carry, nonlinear, factors), None
-
-        advanced, _ = jax.lax.scan(body, state, None, length=count)
-        return advanced
+        return checkpointed_steps(
+            lambda carry: _etdrk4_step_with_factors(carry, nonlinear, factors),
+            state,
+            count,
+            checkpoint,
+        )
 
     def chunk_body(carry: MHD3DState, _: None) -> tuple[MHD3DState, MHD3DState]:
         advanced = advance(carry, save_every)

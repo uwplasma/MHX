@@ -401,19 +401,6 @@ def test_make_device_mesh_rejects_nonpositive_count() -> None:
         parallel_module.make_device_mesh(1000)
 
 
-def test_shard_batch_uses_experimental_shard_map_on_old_jax(monkeypatch) -> None:
-    pytest.importorskip("jax.experimental.shard_map")
-    mesh = parallel_module.make_device_mesh(1)
-    monkeypatch.delattr(parallel_module.solvax, "shard_batch", raising=False)
-    monkeypatch.delattr(jax, "shard_map")
-    mapped = parallel_module.shard_batch(
-        lambda values: 2.0 * values, mesh=mesh, input_rank=1, output_rank=1
-    )
-    np.testing.assert_array_equal(
-        np.asarray(jax.jit(mapped)(jnp.arange(4.0))), 2.0 * np.arange(4.0)
-    )
-
-
 # ---------------------------------------------------------------------------
 # Ensemble
 # ---------------------------------------------------------------------------

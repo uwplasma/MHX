@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 
 from mhx.state.mhd3d import MHD3DState, MHD3DTrajectory
+from mhx.time_integrators.fixed_step import checkpointed_steps
 
 StateT = TypeVar("StateT")
 
@@ -121,11 +122,13 @@ def evolve_if_rk3(
     steps: int,
     save_every: int = 1,
     t0: float = 0.0,
+    checkpoint: bool = False,
 ) -> MHD3DTrajectory:
     """Evolve with :func:`if_rk3_step` and retain every ``save_every`` step.
 
     The final state is always included, matching :func:`mhx.time_integrators
-    .evolve_rk4`. Returned times are absolute.
+    .evolve_rk4`. Returned times are absolute. ``checkpoint`` is passed to
+    :func:`mhx.time_integrators.fixed_step.checkpointed_steps`.
     """
     if steps < 1:
         raise ValueError("steps must be >= 1")
@@ -140,16 +143,14 @@ def evolve_if_rk3(
     stage_factors, final_factor = _if_rk3_factors(decay, dt)
 
     def advance(state: MHD3DState, count: int) -> MHD3DState:
-        def body(carry: MHD3DState, _: None) -> tuple[MHD3DState, None]:
-            return (
-                _if_rk3_step_with_factors(
-                    carry, nonlinear, dt, stage_factors, final_factor
-                ),
-                None,
-            )
-
-        advanced, _ = jax.lax.scan(body, state, None, length=count)
-        return advanced
+        return checkpointed_steps(
+            lambda carry: _if_rk3_step_with_factors(
+                carry, nonlinear, dt, stage_factors, final_factor
+            ),
+            state,
+            count,
+            checkpoint,
+        )
 
     def chunk_body(carry: MHD3DState, _: None) -> tuple[MHD3DState, MHD3DState]:
         advanced = advance(carry, save_every)

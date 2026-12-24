@@ -9,7 +9,6 @@ on:
       - "README.md"
       - "pyproject.toml"
       - ".readthedocs.yaml"
-      - "readthedocs.yaml"
       - ".github/workflows/docs.yml"
   push:
     branches: [main]
@@ -18,7 +17,6 @@ on:
       - "README.md"
       - "pyproject.toml"
       - ".readthedocs.yaml"
-      - "readthedocs.yaml"
       - ".github/workflows/docs.yml"
 
 permissions:

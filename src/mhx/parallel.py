@@ -6,19 +6,14 @@ compiled Fourier operators and time integrator with its SPMD compiler.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TypeVar
 
 import jax
 import numpy as np
-import solvax
 from jax.sharding import Mesh, NamedSharding, PartitionSpec
 
 from mhx.state import ReducedMHDState
-
-InputT = TypeVar("InputT")
-OutputT = TypeVar("OutputT")
 
 
 @dataclass(frozen=True)
@@ -119,42 +114,4 @@ def initialize_distributed(
         num_processes=num_processes,
         process_id=process_id,
         local_device_ids=local_device_ids,
-    )
-
-
-def shard_batch(
-    local_function: Callable[[InputT], OutputT],
-    *,
-    mesh: Mesh,
-    input_rank: int,
-    output_rank: int,
-    output_batch_axis: int = 0,
-) -> Callable[[InputT], OutputT]:
-    """Map an independent local batch explicitly over a device mesh.
-
-    SOLVAX owns this numerical parallelism. The short fallback keeps MHX
-    compatible with the current SOLVAX release while the same helper proceeds
-    through SOLVAX review.
-    """
-    solvax_shard_batch = getattr(solvax, "shard_batch", None)
-    if solvax_shard_batch is not None:
-        return solvax_shard_batch(
-            local_function,
-            mesh=mesh,
-            input_rank=input_rank,
-            output_rank=output_rank,
-            output_batch_axis=output_batch_axis,
-        )
-
-    input_spec = PartitionSpec("device", *([None] * (input_rank - 1)))
-    output_axes = [None] * output_rank
-    output_axes[output_batch_axis % output_rank] = "device"
-    shard_map = getattr(jax, "shard_map", None)
-    if shard_map is None:  # JAX 0.4
-        from jax.experimental.shard_map import shard_map
-    return shard_map(
-        local_function,
-        mesh=mesh,
-        in_specs=input_spec,
-        out_specs=PartitionSpec(*output_axes),
     )
