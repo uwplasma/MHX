@@ -32,7 +32,7 @@ dependencies = [
   "numpy",
   "rich",
   "scipy",
-  "solvax",
+  "solvax>=0.44.1",
   "typer",
   "tomli; python_version < '3.11'",
 ]

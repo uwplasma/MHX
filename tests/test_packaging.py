@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 try:
@@ -9,6 +11,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10
     import tomli as tomllib
 
 ROOT = Path(__file__).parents[1]
+FORBIDDEN_PIN_RE = re.compile(r"(?:===|==|~=|<=|<)")
 
 
 def test_runtime_dependencies_are_unpinned_and_solvax_is_required() -> None:
@@ -17,10 +20,19 @@ def test_runtime_dependencies_are_unpinned_and_solvax_is_required() -> None:
     names = {re.split(r"[ ;<>=!~]", dependency, maxsplit=1)[0] for dependency in dependencies}
 
     assert "solvax" in names
+    assert "solvax>=0.44.1" in dependencies
     assert "matplotlib" in names
     for dependency in dependencies:
         package = dependency.split(";", maxsplit=1)[0].strip()
-        assert not re.search(r"[<>=!~]", package), dependency
+        assert not FORBIDDEN_PIN_RE.search(package), dependency
+
+
+def test_import_mhx_loads_solvax_guards() -> None:
+    subprocess.run(
+        [sys.executable, "-c", "import sys, mhx; assert 'solvax' in sys.modules"],
+        check=True,
+        timeout=60,
+    )
 
 
 def test_optional_dependencies_have_three_clear_groups() -> None:
