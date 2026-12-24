@@ -88,38 +88,53 @@ def mhd3d_nonlinear(
     mask: Array,
     mesh: Mesh | None = None,
 ) -> MHD3DState:
-    """Return the projected, dealiased nonlinear right-hand side.
+    r"""Return the projected, dealiased nonlinear right-hand side.
 
-    The guide field enters by addition to the real-space magnetic field,
-    which reproduces both the ``j x B0`` force and the ``B0``-advection
-    term in the induction equation without separate terms.
+    The momentum equation uses the divergence of the stress
+    ``T_ij = v_i v_j - B_i B_j`` instead of ``v x ω + j x B``. The two differ by
+    a gradient, which the projection removes. This takes 6 inverse and 8 forward
+    transforms instead of 12 and 6: a trace of ``T`` is also a gradient, so only
+    five of its entries are needed.
+
+    Both forms agree to rounding when ``mask`` removes every alias, as
+    :func:`two_thirds_mask_rfft` does. With aliased products this form does not
+    conserve energy, so ``mask`` must keep only modes ``|m| < n/3``.
+
+    The guide field enters by addition to the real-space magnetic field, which
+    reproduces both the ``j x B0`` force and the ``B0``-advection term in the
+    induction equation without separate terms.
     """
-    fields_hat = jnp.stack(
+    fields_hat = jnp.stack((state.v_hat, state.b_hat)) * mask
+    v, b = pifft3(fields_hat, shape=shape, mesh=mesh)
+    b = b + jnp.asarray(params.guide_field, dtype=b.dtype)[:, None, None, None]
+
+    def stress(i: int, j: int) -> Array:
+        return v[i] * v[j] - b[i] * b[j]
+
+    t_zz = stress(2, 2)
+    products = jnp.stack(
         (
-            state.v_hat,
-            state.b_hat,
-            curl_hat(state.v_hat, k),
-            curl_hat(state.b_hat, k),
+            stress(0, 0) - t_zz,
+            stress(1, 1) - t_zz,
+            stress(0, 1),
+            stress(0, 2),
+            stress(1, 2),
+            *jnp.cross(v, b, axis=0),
         )
     )
-    fields = pifft3(fields_hat, shape=shape, mesh=mesh)
-    velocity, magnetic, vorticity, current = fields
-
-    guide = jnp.asarray(params.guide_field, dtype=fields.dtype)
-    total_b = magnetic + guide[:, None, None, None]
-
-    momentum = jnp.cross(velocity, vorticity, axis=0) + jnp.cross(
-        current, total_b, axis=0
+    products_hat = pfft3(products, mesh=mesh) * mask
+    t_xx, t_yy, t_xy, t_xz, t_yz = products_hat[:5]
+    kx, ky, kz = k
+    divergence = jnp.stack(
+        (
+            kx * t_xx + ky * t_xy + kz * t_xz,
+            kx * t_xy + ky * t_yy + kz * t_yz,
+            kx * t_xz + ky * t_yz,
+        )
     )
-    electric = jnp.cross(velocity, total_b, axis=0)
-
-    products_hat = pfft3(jnp.stack((momentum, electric)), mesh=mesh)
-    momentum_hat = products_hat[0] * mask[None]
-    electric_hat = products_hat[1] * mask[None]
-
     return MHD3DState(
-        v_hat=project(momentum_hat, k),
-        b_hat=curl_hat(electric_hat, k),
+        v_hat=project(-1j * divergence, k),
+        b_hat=curl_hat(products_hat[5:], k),
     )
 
 
