@@ -207,16 +207,21 @@ def resolved_initial_fields(
     sides = getattr(equilibrium, "equal_box_sides", 1)
     lengths = [b - a for a, b in zip(simulation.lower, simulation.upper, strict=True)][:sides]
     traced = any(isinstance(length, jax.core.Tracer) for length in lengths)
-    if not traced and not np.allclose(lengths, lengths[0]):
+    if sides > 1 and not traced and not np.allclose(lengths, lengths[0], rtol=1.0e-5, atol=0.0):
         raise ValueError(
             f"{type(equilibrium).__name__} needs a box with equal {'xyz'[:sides]} sides; "
             "its fields are not divergence-free otherwise"
         )
     velocity, magnetic = equilibrium.initial_fields(simulation.shape)
-    return tuple(
+    fields = tuple(
         mhd3d.project(mhd3d.to_spectral(field, mesh=mesh), k) * mask
         for field in (velocity, magnetic)
     )
+    if sides > 1 and traced:
+        length_array = jnp.asarray(lengths)
+        equal = jnp.allclose(length_array, length_array[0], rtol=1.0e-5, atol=0.0)
+        fields = tuple(jnp.where(equal, field, jnp.nan) for field in fields)
+    return fields
 
 
 def run_mhd3d(simulation) -> MHD3DResult:
