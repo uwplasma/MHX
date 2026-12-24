@@ -239,6 +239,36 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _is_finite_value(value: Any) -> bool:
+    """Return False if any numeric scalar or array inside *value* is nonfinite."""
+    import numpy as np
+
+    if isinstance(value, dict):
+        return all(_is_finite_value(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_is_finite_value(item) for item in value)
+    if isinstance(value, (bool, str)) or value is None:
+        return True
+    try:
+        arr = np.asarray(value)
+    except (TypeError, ValueError):
+        return True
+    if arr.dtype.kind not in ("f", "c", "i", "u"):
+        return True
+    return bool(np.all(np.isfinite(arr)))
+
+
+def _result_has_nonfinite(result: Any) -> bool:
+    """Return True when final state fields or diagnostics contain NaN or Inf."""
+    import jax
+    import numpy as np
+
+    state_leaves = jax.tree.leaves(result.final_state)
+    if any(not bool(np.all(np.isfinite(np.asarray(leaf)))) for leaf in state_leaves):
+        return True
+    return not _is_finite_value(result.diagnostics)
+
+
 def _run_simulation_config(cfg: RunConfig) -> Path:
     """Run a ``reduced_mhd``, ``mhd3d`` or ``compressible`` config and write its outputs."""
     result = Simulation.from_config(cfg).run()
@@ -266,6 +296,12 @@ def _run_simulation_config(cfg: RunConfig) -> Path:
         claim_level="smoke",
         claim_scope="Config-driven run; not a validation or production claim.",
     )
+    if _result_has_nonfinite(result):
+        typer.secho(
+            f"simulation produced nonfinite fields or diagnostics; see {diagnostics_path}",
+            err=True,
+        )
+        raise typer.Exit(code=1)
     if not (
         result.diagnostics.get("implicit_converged", True)
         and result.diagnostics.get("implicit_linear_converged", True)

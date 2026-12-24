@@ -372,3 +372,30 @@ def test_cli_exits_with_an_error_when_only_linear_solver_fails(
     result = CliRunner().invoke(app, ["run", str(path)])
     assert result.exit_code == 1
     assert "did not converge" in result.output
+
+
+def test_cli_exits_with_an_error_when_fields_or_diagnostics_are_nonfinite(
+    tmp_path: Path,
+) -> None:
+    config = load_config(EXAMPLES / "double_harris.toml")
+    config = replace(
+        config,
+        output_dir=tmp_path / "bad",
+        mesh=replace(config.mesh, shape=(16, 16)),
+        time=replace(config.time, t0=0.0, t1=0.08, dt=0.02, save_every=2),
+        physics=replace(
+            config.physics,
+            equilibrium_parameters={
+                "perturbation_amplitude": 1e210,
+                "perturbation_mode": [2, 1],
+                "width": 0.4,
+            },
+        ),
+        numerics=replace(config.numerics, time_integrator="rk4"),
+    )
+    path = tmp_path / "bad.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert "nonfinite" in result.output.lower()
+    assert (tmp_path / "bad" / "diagnostics.json").exists()
