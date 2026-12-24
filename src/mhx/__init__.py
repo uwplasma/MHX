@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import solvax  # noqa: F401  Install CPU hang guards before JAX traces MHX kernels.
+
 from mhx._version import __version__
 from mhx.config import RunConfig, load_config
 from mhx.ensemble import EnsembleResult
