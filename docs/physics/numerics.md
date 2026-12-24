@@ -238,9 +238,12 @@ def loss(resistivity):
 value, gradient = jax.value_and_grad(loss)(jnp.asarray(5e-3))
 ```
 
-The backward-Euler path also differentiates. SOLVAX implements implicit
-differentiation of the Newton--Krylov solve, so gradients do not
-differentiate through solver iterations.
+The backward-Euler path also differentiates, in forward and reverse mode.
+SOLVAX applies the implicit function theorem at the converged state, so
+gradients do not differentiate through solver iterations. A step that did not
+converge keeps its value and its `converged` flag, but its derivative is NaN. A
+converged step does not certify the linear solve of the gradient, so also check
+the gradient against finite differences.
 
 `mhx.Simulation.run` itself is not differentiable. It wraps the core with
 timing, printing, and file output for convenience. Differentiable work calls
