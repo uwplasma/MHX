@@ -554,6 +554,29 @@ stream-function perturbation. A stable-control solve at $ka=1.2$ checks the
 same operator has no positive-growth eigenvalue outside the tearing-unstable
 $0<ka<1$ interval.
 
+Every tearing solve on this page also checks that the grid resolves the
+resistive layer, whose width in units of $a$ is
+
+$$
+\delta=\left(\frac{\gamma}{k^2 S}\right)^{1/4}.
+$$
+
+Each solve repeats the growth rate on a grid twice as coarse. If the rate changes
+by more than 50 %, MHX warns and the gate fails. For a second-order scheme the
+error tends to a third of this change as the grid is refined. This holds only
+asymptotically: on grids that miss the layer the change says nothing about the
+error. With 192 points at $ka=0.5$ the rate is 1.9 times too large at $S=10^4$ and 26
+times too large at $S=10^6$. The eigenpair residual does not show this error.
+
+The gate also fails if the grid step is larger than $1.5\,\delta$, because two
+grids that both miss the layer can give similar wrong rates. With 64 points at
+$S=10^3$, $ka=0.05$ and $d/a=48$ the rate is 8.5 times too large and changes by
+only 26 %. In a scan of 795 solves with $S$ from 100 to $10^6$, $ka$ from 0.05 to
+0.9 and $d/a$ from 5 to 100, the largest error that passed both checks was 8 %,
+relative to a converged Chebyshev solution. This is an observation, not a bound.
+Neither check is enough alone: at $S=250$, $ka=0.9$ a step of $1.16\,\delta$ gives a
+rate 7 % too large, and the comparison rejects it.
+
 Run the gate:
 
 ```bash
@@ -611,7 +634,7 @@ Expected files:
 
 The scan is useful because it catches sign mistakes that a single unstable
 eigenvalue cannot: the code must recover an unstable tearing band below
-$ka=1$ and stable oscillatory controls above $ka=1$. The remaining
+$ka=1$ and stable controls above $ka=1$. The remaining
 research-grade target is a higher-resolution Lundquist-number sweep that
 separates constant-$\psi$ FKR and large-$\Delta'$ Coppi branches.
 

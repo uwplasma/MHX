@@ -511,7 +511,7 @@ def benchmark_linear_tearing_dispersion(
     grid_points: Annotated[
         int,
         typer.Option("--grid-points", help="Interior grid count for each wavenumber sample."),
-    ] = 192,
+    ] = 448,
     wavenumber: Annotated[
         str,
         typer.Option(
@@ -544,7 +544,7 @@ def benchmark_linear_tearing_layer(
     grid_points: Annotated[
         int,
         typer.Option("--grid-points", help="Interior grid count for each S sample."),
-    ] = 192,
+    ] = 256,
     lundquist: Annotated[
         str,
         typer.Option("--lundquist", help="Comma-separated Lundquist-number samples."),
@@ -750,14 +750,14 @@ def benchmark_double_harris_growth(
             help="Output directory for unstable double-Harris nonlinear-growth artifacts.",
         ),
     ] = Path("outputs/benchmarks/periodic_double_harris_nonlinear_growth"),
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 8,
-    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 8,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 32,
+    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 6,
     width: Annotated[float, typer.Option("--width", help="Current-sheet half-width proxy.")] = 0.4,
     eta: Annotated[float, typer.Option("--eta", help="Resistivity.")] = 5.0e-3,
     nu: Annotated[float, typer.Option("--nu", help="Viscosity.")] = 5.0e-3,
     dt: Annotated[float, typer.Option("--dt", help="RK4 time step.")] = 1.0e-2,
-    t_end: Annotated[float, typer.Option("--t-end", help="Final nonlinear time.")] = 4.0,
-    save_every: Annotated[int, typer.Option("--save-every", help="Saved-step stride.")] = 20,
+    t_end: Annotated[float, typer.Option("--t-end", help="Final nonlinear time.")] = 10.0,
+    save_every: Annotated[int, typer.Option("--save-every", help="Saved-step stride.")] = 50,
 ) -> None:
     """Validate unstable nonlinear growth of a periodic double-Harris current sheet."""
     _configure_validation_precision()
