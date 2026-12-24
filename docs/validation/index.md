@@ -598,6 +598,45 @@ outer-region gates, but it is still a single reference eigenproblem. It does not
 yet establish production nonlinear reconnection fidelity, Coppi-regime
 dispersion curves, or plasmoid dynamics.
 
+### Growth rate from $S=10^3$ to $10^8$
+
+`mhx.physics.harris_tearing_growth_rate` solves the same equations on 64
+Chebyshev points placed in the resistive layer. It uses the parity of the mode
+to solve half of the domain, and `jax.grad` differentiates it in $S$, $k$, the
+sheet width and the wall distance, with the point mapping held fixed. It needs
+float64.
+
+```python
+import jax
+from mhx.physics import harris_tearing_growth_rate
+
+jax.config.update("jax_enable_x64", True)
+
+rate = harris_tearing_growth_rate(1.0e6, 0.5)
+slope = jax.grad(harris_tearing_growth_rate)(1.0e6, 0.5)
+```
+
+The table compares it at $ka=0.5$, $d/a=10$ with the constant-$\psi$ rate
+{cite}`furth1963`
+
+$$
+\gamma_{\psi}=\left[\frac{\Gamma(1/4)}{2\pi\,\Gamma(3/4)}\right]^{4/5}
+(ka)^{2/5}(\Delta' a)^{4/5}S^{-3/5}.
+$$
+
+| $S$ | $\gamma$ | $\gamma_\psi/\gamma$ |
+| --- | --- | --- |
+| $10^3$ | $1.312\times10^{-2}$ | 1.207 |
+| $10^4$ | $3.697\times10^{-3}$ | 1.076 |
+| $10^6$ | $2.481\times10^{-4}$ | 1.012 |
+| $10^8$ | $1.580\times10^{-5}$ | 1.002 |
+
+In ten tested unstable cases with $S$ from 250 to $10^8$, $ka$ from 0.05 to 0.9
+and $d/a$ from 10 to 100, the rates agree to $10^{-5}$ with second-order
+differences on fine uniform grids, extrapolated to zero step. Walls much further
+away need more points: at $S=10^8$, $ka=0.9$, $d/a=10^4$ the error with 64
+intervals is $9\times10^{-5}$.
+
 ### Finite-domain tearing dispersion gate
 
 The next validation layer repeats the same finite-difference eigenproblem over
