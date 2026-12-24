@@ -54,7 +54,9 @@ affect any observable.
 The Poisson brackets multiply fields in real space. On a discrete grid the
 product of two resolved modes can fold back onto a wrong resolved mode. MHX
 removes this aliasing with the two-thirds rule of {cite}`orszag1971`: before
-each product it zeros every mode with $|m| > N_x/3$ or $|n| > N_y/3$.
+each product it keeps only the modes with $|m| < N_x/3$ and $|n| < N_y/3$. The
+aliases of a product of two such modes fall outside this range, so every kept
+mode of the product is exact.
 
 Runs should set `dealiasing="two_thirds"`, and `mhx.Simulation` does so by
 default. The `"none"` option exists for operator unit tests, where exactness
@@ -62,9 +64,26 @@ matters and no products occur.
 
 ### Batched transforms
 
-One right-hand-side evaluation needs eight real-space derivative fields for
-the three brackets. MHX computes them with one batched inverse transform and
-returns the bracket results with one batched forward transform. On a device
+Since $\omega=\nabla^2\phi$, the brackets of the vorticity equation are second
+derivatives of products of first derivatives:
+
+$$
+[\phi,\omega]-[\psi,\nabla^2\psi]
+ = \partial_x\partial_y q-(\partial_x^2-\partial_y^2)\,p,
+$$
+
+$$
+p=\phi_x\phi_y-\psi_x\psi_y,\qquad
+q=\phi_x^2-\phi_y^2-\psi_x^2+\psi_y^2 .
+$$
+
+With the two-thirds rule this form equals the brackets to rounding. It needs
+four inverse and three forward transforms per right-hand side, instead of eight
+and three. With `"none"` aliasing breaks the equality and the flux form is
+unstable, so MHX then evaluates the brackets.
+
+MHX does the inverse transforms in one batch and the forward transforms in
+another. On a device
 mesh this issues one large collective instead of many small ones, which is
 the main cost lever for [sharded runs](../how_to/run_on_gpus.md).
 

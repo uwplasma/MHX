@@ -78,6 +78,10 @@ program plan measures that limit directly.
 
 - **Space**: Fourier pseudo-spectral on the periodic box, half-spectrum
   real transforms, and the two-thirds dealiasing rule {cite}`orszag1971`.
+  The momentum equation uses the divergence of $v_iv_j-B_iB_j$, so one
+  right-hand side takes 6 inverse and 8 forward transforms. The filter keeps
+  $|m|<N/3$; a grid with $N$ divisible by 3 therefore loses the mode $N/3$,
+  onto which products would alias.
   On a device mesh, the transforms run as a slab decomposition with one
   all-to-all transpose, and the compiled program contains no field-sized
   gather. The [parallel contract tests](https://github.com/uwplasma/MHX/blob/main/tests/test_mhd3d_parallel.py)
