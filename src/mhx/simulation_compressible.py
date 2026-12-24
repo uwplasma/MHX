@@ -12,6 +12,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
+from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.equations.compressible import (
     CompressibleParams,
@@ -268,16 +269,23 @@ def run_compressible(simulation) -> CompressibleResult:
             jnp.max(jnp.abs(mhd3d.to_physical(final.u_hat, shape=shape)))
         ),
     }
+    record = component_record(equilibrium)
     config = {
         "equations": "compressible",
         "shape": list(shape),
+        "lower": [float(bound) for bound in simulation.lower],
+        "upper": [float(bound) for bound in simulation.upper],
+        "guide_field": [float(part) for part in simulation.guide_field],
         "sound_speed": float(simulation.sound_speed),
         "viscosity": float(simulation.viscosity),
         "bulk_viscosity": float(simulation.bulk_viscosity),
         "resistivity": float(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
-        "equilibrium": getattr(type(equilibrium), "name", type(equilibrium).__name__),
+        "save_every": int(simulation.save_every),
+        "integrator": "if_rk3",
+        "equilibrium": record["name"],
+        "equilibrium_parameters": record["parameters"],
     }
     return CompressibleResult(
         trajectory=MHD3DTrajectory(times=trajectory.times, states=trajectory.states),

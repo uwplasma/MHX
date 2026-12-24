@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +36,22 @@ def _host_array(array: jax.Array) -> np.ndarray:
     from jax.experimental import multihost_utils
 
     return np.asarray(multihost_utils.process_allgather(array, tiled=True))
+
+
+def component_record(component: object) -> dict[str, object]:
+    """Return the name and parameters of an equilibrium or a physics term for JSON."""
+    values = (
+        {item.name: getattr(component, item.name) for item in fields(component)}
+        if is_dataclass(component)
+        else {}
+    )
+    return {
+        "name": getattr(component, "name", type(component).__name__),
+        "parameters": {
+            key: value if isinstance(value, (int, float, str, list, tuple)) else repr(value)
+            for key, value in values.items()
+        },
+    }
 
 
 @dataclass(frozen=True)
@@ -95,7 +111,11 @@ class EnsembleResult:
             write_reduced_mhd_trajectory_npz(
                 output / f"case_{case:03d}.npz",
                 trajectory=trajectory,
-                config={**self.config, "case": case},
+                config={
+                    **{key: value for key, value in self.config.items() if key != "equilibria"},
+                    "equilibrium": self.config["equilibria"][case],
+                    "case": case,
+                },
                 diagnostics={"case": case},
             )
         return output
@@ -248,11 +268,14 @@ def run_ensemble(
         times=jnp.asarray(step_numbers) * simulation.dt,
         states=ReducedMHDState(psi=fields[:, :, 0], omega=fields[:, :, 1]),
     )
+    config = simulation._config(device_count)
+    del config["equilibrium"]
     result = EnsembleResult(
         trajectory=trajectory,
         grid=grid,
         config={
-            **simulation._config(device_count),
+            **config,
+            "equilibria": [component_record(case) for case in cases],
             "ensemble_size": len(cases),
             "parallel_axis": "case",
         },
