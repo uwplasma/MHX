@@ -351,3 +351,24 @@ def test_cli_exits_with_an_error_when_backward_euler_fails(tmp_path: Path) -> No
         result = CliRunner().invoke(app, ["run", str(path)])
     assert result.exit_code == 1
     assert (tmp_path / "run" / "trajectory.npz").exists()
+
+
+def test_cli_exits_with_an_error_when_only_linear_solver_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+
+    real_run = Simulation.run
+
+    def fake_run(self: Simulation):
+        result = real_run(self)
+        result.diagnostics["implicit_converged"] = True
+        result.diagnostics["implicit_linear_converged"] = False
+        return result
+
+    monkeypatch.setattr(Simulation, "run", fake_run)
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert "did not converge" in result.output

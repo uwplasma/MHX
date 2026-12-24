@@ -331,6 +331,11 @@ def test_records_name_the_box_the_terms_and_every_equilibrium(tmp_path) -> None:
     assert result.config["terms"] == [
         {"name": "hyper_resistivity", "parameters": {"eta4": 1.0e-6, "nu4": 0.0}}
     ]
+    saved = result.save(tmp_path / "direct.npz")
+    with np.load(saved) as data:
+        saved_config = json.loads(str(data["config_json"]))
+    assert saved_config["solver"]["preconditioner"] == "spectral_diffusion"
+    assert saved_config["diagnostics"]["quantities"] == ["energy", "divergence_error"]
 
     cases = (mhx.CosineTearingEquilibrium(), mhx.ZeroEquilibrium())
     ensemble = mhx.Simulation(shape=(8, 8), **settings).run_ensemble(cases)
