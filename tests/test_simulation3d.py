@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import mhx
+from mhx.equations import mhd3d
 
 
 def make_simulation(**overrides):
@@ -65,3 +66,24 @@ def test_mhd3d_shape_and_equilibrium_validation() -> None:
 def test_reduced_mhd_rejects_three_dimensional_shapes() -> None:
     with pytest.raises(ValueError, match="two grid sizes"):
         mhx.Simulation(shape=(8, 8, 8))
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_initial_fields_are_cut_at_the_dealiasing_mask(equations) -> None:
+    result = make_simulation(
+        equations=equations,
+        equilibrium=mhx.ABCFlowEquilibrium(seed_amplitude=1.0),
+        viscosity=0.0,
+        resistivity=0.0,
+    ).run()
+    outside = ~np.asarray(mhd3d.two_thirds_mask_rfft(result.shape))
+
+    assert np.max(np.abs(np.asarray(result.trajectory.states.b_hat[0]) * outside)) == 0.0
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_taylor_green_refuses_a_box_where_it_has_divergence(equations) -> None:
+    long_box = dict(equations=equations, lower=(0.0,) * 3, upper=(2.0 * np.pi,) * 2 + (9.0,))
+    with pytest.raises(ValueError, match="equal xyz sides"):
+        make_simulation(equilibrium=mhx.TaylorGreenEquilibrium(), **long_box).run()
+    make_simulation(equilibrium=mhx.TaylorGreenAlternativeEquilibrium(), **long_box).run()
