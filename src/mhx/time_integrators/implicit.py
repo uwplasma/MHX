@@ -14,6 +14,25 @@ from mhx.state import ReducedMHDTrajectory
 
 StateT = TypeVar("StateT")
 
+_SOLVER_COUNTERS = {
+    "newton_iterations": jnp.int32,
+    "linear_iterations": jnp.int32,
+    "converged": bool,
+    "linear_converged": bool,
+}
+
+
+@jax.custom_jvp
+def _nan_derivative_unless(converged: Array, value: Array) -> Array:
+    """Return ``value`` unchanged, with a NaN derivative where not ``converged``."""
+    return value
+
+
+@_nan_derivative_unless.defjvp
+def _nan_derivative_unless_jvp(primals: tuple, tangents: tuple) -> tuple[Array, Array]:
+    converged, value = primals
+    return value, tangents[1] * jnp.where(converged, 1.0, jnp.nan).astype(value.real.dtype)
+
 
 class ImplicitTrajectoryResult(NamedTuple):
     """Saved implicit trajectory and per-save-interval solver diagnostics."""
@@ -38,7 +57,14 @@ def backward_euler_step(
     linear_restart: int = 30,
     linear_max_restarts: int = 10,
 ) -> solvax.NewtonKrylovSolution:
-    """Advance one backward-Euler step with Jacobian-free Newton–Krylov."""
+    """Advance one backward-Euler step with Jacobian-free Newton–Krylov.
+
+    ``solution.x`` is differentiable in forward and reverse mode with respect to
+    the state and everything ``rhs`` closes over. The derivative follows from the
+    converged residual, not from the iterations. Where ``solution.converged`` is
+    false the value is still returned, but its derivative is NaN.
+    ``preconditioner`` must be linear; it also preconditions the derivative.
+    """
     if dt <= 0.0:
         raise ValueError("dt must be positive")
 
@@ -51,16 +77,32 @@ def backward_euler_step(
             candidate_rhs,
         )
 
-    return solvax.newton_krylov(
+    def solve(function: Callable[[StateT], StateT], guess: StateT):
+        solution = solvax.newton_krylov(
+            function,
+            guess,
+            precond=preconditioner,
+            rtol=rtol,
+            atol=atol,
+            max_steps=max_steps,
+            linear_restart=linear_restart,
+            linear_max_restarts=linear_max_restarts,
+        )
+        # Older JAX versions accept only floating-point auxiliary outputs here.
+        return solution.x, {
+            name: jnp.asarray(getattr(solution, name), dtype=float) for name in _SOLVER_COUNTERS
+        } | {"residual_norm": solution.residual_norm}
+
+    root, info = solvax.root_solve(
         residual,
         state,
-        precond=preconditioner,
-        rtol=rtol,
-        atol=atol,
-        max_steps=max_steps,
-        linear_restart=linear_restart,
-        linear_max_restarts=linear_max_restarts,
+        solve,
+        tangent_precond=None if preconditioner is None else (preconditioner, None),
+        has_aux=True,
     )
+    counters = {name: info[name].astype(kind) for name, kind in _SOLVER_COUNTERS.items()}
+    root = jax.tree.map(lambda leaf: _nan_derivative_unless(counters["converged"], leaf), root)
+    return solvax.NewtonKrylovSolution(x=root, residual_norm=info["residual_norm"], **counters)
 
 
 def evolve_backward_euler(

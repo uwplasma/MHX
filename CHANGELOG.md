@@ -4,6 +4,10 @@ MHX uses semantic-versioned pre-releases while the rebuilt solver API matures.
 
 ## Unreleased
 
+- Reverse-mode gradients through `backward_euler_step` and
+  `evolve_backward_euler` now work; they raised an error before. Both modes use
+  the implicit function theorem, so the derivative of a step that did not
+  converge is NaN, and the preconditioner must be linear.
 - Rebuilt the documentation: sphinx-book-theme with dark mode, a landing
   page with an autoplaying hero movie and section cards, and a Diataxis
   structure with getting-started, tutorial, how-to, physics, validation,
