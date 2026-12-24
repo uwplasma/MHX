@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,16 @@ LINEAR_TEARING_DISPERSION_SCHEMA = "mhx.validation.linear_tearing_dispersion.v1"
 LINEAR_TEARING_EIGENVALUE_SCHEMA = "mhx.validation.linear_tearing_eigenvalue.v1"
 LINEAR_TEARING_LAYER_SCHEMA = "mhx.validation.linear_tearing_layer.v1"
 LINEAR_TEARING_TIMEDOMAIN_SCHEMA = "mhx.validation.linear_tearing_timedomain.v1"
+
+# Largest relative change of the growth rate, against a grid twice as coarse, at
+# which a solve counts as resolved. For a second-order scheme the error tends to a
+# third of this change as the grid is refined.
+MAX_RELATIVE_GRID_CHANGE = 0.5
+# Largest grid step in resistive-layer widths. Two grids that both miss the layer can
+# give similar wrong rates, which the change does not show. In a scan of 795 solves with
+# positive rates, those that pass the change limit and are within 10 % of a converged
+# Chebyshev solution (96 intervals) reach 1.32; the others start at 1.90.
+MAX_STEP_PER_LAYER_WIDTH = 1.5
 
 
 @dataclass(frozen=True)
@@ -118,6 +129,9 @@ class _EigenSolve:
     selected_eigenvalue: complex
     selected_eigenvector: np.ndarray
     residual_norm: float
+    step_per_layer_width: float
+    relative_grid_change: float
+    resolved: bool
 
 
 @dataclass(frozen=True)
@@ -129,7 +143,7 @@ class _HarrisOperator:
 
 def run_linear_tearing_layer_validation(
     *,
-    grid_points: int = 192,
+    grid_points: int = 256,
     half_width: float = 10.0,
     lundquist: tuple[float, ...] = (250.0, 500.0, 1000.0, 2000.0),
     wavenumber: float = 0.5,
@@ -240,6 +254,7 @@ def run_linear_tearing_layer_validation(
         "growth_rate_slope_in_expected_fast_range": bool(
             growth_rate_slope_bounds[0] <= growth_rate_slope <= growth_rate_slope_bounds[1]
         ),
+        "resistive_layer_is_resolved": _layer_is_resolved(solves),
         "outer_flux_width_is_stable": bool(
             flux_width_relative_spread <= max_flux_width_relative_spread
         ),
@@ -254,6 +269,8 @@ def run_linear_tearing_layer_validation(
         "lundquist": lundquist_values.tolist(),
         "wavenumber": wavenumber,
         "growth_rate": growth_rate.tolist(),
+        "step_per_layer_width": [solve.step_per_layer_width for solve in solves],
+        "relative_grid_change": [solve.relative_grid_change for solve in solves],
         "stream_half_width": stream_half_width.tolist(),
         "current_half_width": current_half_width.tolist(),
         "flux_half_width": flux_half_width.tolist(),
@@ -387,6 +404,7 @@ def run_linear_tearing_timedomain_validation(
         ),
         "mode_shape_remains_aligned": bool(final_mode_alignment >= min_final_mode_alignment),
         "selected_eigen_residual_small": bool(solve.residual_norm <= max_residual_norm),
+        "resistive_layer_is_resolved": _layer_is_resolved((solve,)),
     }
     diagnostics = {
         "schema": LINEAR_TEARING_TIMEDOMAIN_SCHEMA,
@@ -405,6 +423,8 @@ def run_linear_tearing_timedomain_validation(
             "imag": float(solve.selected_eigenvalue.imag),
         },
         "selected_residual_norm": solve.residual_norm,
+        "step_per_layer_width": solve.step_per_layer_width,
+        "relative_grid_change": solve.relative_grid_change,
         "fitted_growth_rate": fitted_growth_rate,
         "relative_growth_error": relative_growth_error,
         "max_relative_amplitude_error": max_measured_relative_amplitude_error,
@@ -451,7 +471,7 @@ def run_linear_tearing_timedomain_validation(
 
 def run_linear_tearing_dispersion_validation(
     *,
-    grid_points: int = 192,
+    grid_points: int = 448,
     half_width: float = 10.0,
     lundquist: float = 1000.0,
     wavenumber: tuple[float, ...] = (0.3, 0.5, 0.7, 0.9, 1.1, 1.2),
@@ -509,6 +529,7 @@ def run_linear_tearing_dispersion_validation(
             and np.all(np.isfinite(residual_norm))
         ),
         "unstable_band_has_positive_growth": bool(np.all(unstable_growth > 0.0)),
+        "resistive_layer_is_resolved": _layer_is_resolved(solves),
         "unstable_branch_decreases_with_wavenumber": bool(np.all(np.diff(unstable_growth) < 0.0)),
         "stable_controls_have_no_positive_growth": bool(
             np.all(stable_growth <= max_stable_control_real_part)
@@ -528,6 +549,8 @@ def run_linear_tearing_dispersion_validation(
         "wavenumber": wavenumber_values.tolist(),
         "growth_rate": growth_rate.tolist(),
         "eigenvalue_imag": eigenvalue_imag.tolist(),
+        "step_per_layer_width": [solve.step_per_layer_width for solve in solves],
+        "relative_grid_change": [solve.relative_grid_change for solve in solves],
         "residual_norm": residual_norm.tolist(),
         "reference_wavenumber": reference_wavenumber,
         "reference_growth_rate": reference_growth_rate,
@@ -651,6 +674,7 @@ def run_linear_tearing_eigenvalue_validation(
         "finite_positive_growth_rates": bool(
             np.all(np.isfinite(growth_rates)) and np.all(growth_rates > 0.0)
         ),
+        "resistive_layer_is_resolved": _layer_is_resolved(solves),
         "grid_refinement_decreases_growth_rate": bool(np.all(np.diff(growth_rates) < 0.0)),
         "selected_growth_matches_reference": bool(
             selected_relative_growth_error <= max_selected_relative_growth_error
@@ -682,6 +706,8 @@ def run_linear_tearing_eigenvalue_validation(
         "dx": dx.tolist(),
         "growth_rates": growth_rates.tolist(),
         "fitted_growth_rates": fitted_growth_rates.tolist(),
+        "step_per_layer_width": [solve.step_per_layer_width for solve in solves],
+        "relative_grid_change": [solve.relative_grid_change for solve in solves],
         "extrapolated_growth_rate": extrapolated_growth_rate,
         "reference_growth_rate": reference_growth_rate,
         "stable_control_wavenumber": stable_control_wavenumber,
@@ -872,7 +898,6 @@ def write_linear_tearing_dispersion_validation(
     figure_path = plot_linear_tearing_dispersion_validation(
         result.wavenumber,
         result.growth_rate,
-        result.eigenvalue_imag,
         result.residual_norm,
         reference_wavenumber=result.reference_wavenumber,
         reference_growth_rate=result.reference_growth_rate,
@@ -1149,6 +1174,16 @@ def _matching_index(values: np.ndarray, target: float) -> int:
     return int(matches[0])
 
 
+def _resistive_layer_width(growth_rate: float, *, lundquist: float, wavenumber: float) -> float:
+    r"""Return the tearing-layer width ``(γ / (k² S))^{1/4}`` in units of ``a``.
+
+    This is the inner scale of the inviscid Harris problem with ``B_y=tanh(x/a)``,
+    where resistive diffusion balances inertia. It is zero for a stable mode,
+    which has no such layer.
+    """
+    return float((max(growth_rate, 0.0) / (wavenumber**2 * lundquist)) ** 0.25)
+
+
 def _solve_harris_tearing_eigenproblem(
     grid_points: int,
     *,
@@ -1166,6 +1201,33 @@ def _solve_harris_tearing_eigenproblem(
     selected_index = int(np.argmax(eigenvalues.real))
     selected_eigenvalue = complex(eigenvalues[selected_index])
     selected_eigenvector = np.asarray(eigenvectors[:, selected_index])
+    layer_width = _resistive_layer_width(
+        selected_eigenvalue.real, lundquist=lundquist, wavenumber=wavenumber
+    )
+    step_per_layer_width = 0.0
+    relative_grid_change = 0.0
+    if selected_eigenvalue.real > 0.0:
+        coarse = _harris_tearing_operator(
+            grid_points // 2,
+            half_width=half_width,
+            lundquist=lundquist,
+            wavenumber=wavenumber,
+        )
+        coarse_rate = float(np.max(np.linalg.eigvals(coarse.matrix).real))
+        step_per_layer_width = operator.dx / layer_width
+        relative_grid_change = abs(coarse_rate / selected_eigenvalue.real - 1.0)
+    resolved = (
+        relative_grid_change <= MAX_RELATIVE_GRID_CHANGE
+        and step_per_layer_width <= MAX_STEP_PER_LAYER_WIDTH
+    )
+    if not resolved:
+        warnings.warn(
+            f"The tearing layer is not resolved at S={lundquist:g}, k={wavenumber:g}: "
+            f"the growth rate changes by {100.0 * relative_grid_change:.0f} % on a grid twice "
+            f"as coarse, and the grid step is {step_per_layer_width:.2f} layer widths. "
+            f"Use more than {grid_points} grid points.",
+            stacklevel=3,
+        )
     residual_norm = float(
         np.linalg.norm(
             operator.matrix @ selected_eigenvector - selected_eigenvalue * selected_eigenvector
@@ -1180,7 +1242,14 @@ def _solve_harris_tearing_eigenproblem(
         selected_eigenvalue=selected_eigenvalue,
         selected_eigenvector=selected_eigenvector,
         residual_norm=residual_norm,
+        step_per_layer_width=step_per_layer_width,
+        relative_grid_change=relative_grid_change,
+        resolved=resolved,
     )
+
+
+def _layer_is_resolved(solves: tuple[_EigenSolve, ...]) -> bool:
+    return all(solve.resolved for solve in solves)
 
 
 def _harris_tearing_operator(

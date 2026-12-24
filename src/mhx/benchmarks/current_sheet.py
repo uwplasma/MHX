@@ -692,19 +692,20 @@ def run_periodic_current_sheet_nonlinear_bridge_validation(
 
 def run_periodic_double_harris_nonlinear_growth_validation(
     *,
-    shape: tuple[int, int] = (8, 8),
+    shape: tuple[int, int] = (32, 6),
     width: float = 0.4,
     amplitude: float = 1.0,
     resistivity: float = 5.0e-3,
     viscosity: float = 5.0e-3,
     perturbation_amplitude: float = 1.0e-6,
     dt: float = 1.0e-2,
-    t_end: float = 4.0,
-    save_every: int = 20,
+    t_end: float = 10.0,
+    save_every: int = 50,
     gauge_eigenvalue_radius: float = 1.0e-9,
     min_linear_growth_rate: float = 5.0e-2,
     min_nonlinear_growth_factor: float = 2.0,
-    max_relative_growth_error: float = 1.5e-1,
+    max_relative_growth_error: float = 1.0e-3,
+    max_relative_grid_error: float = 5.0e-2,
     max_selected_residual_norm: float = 1.0e-9,
     max_selected_eigenvalue_imag: float = 1.0e-8,
 ) -> PeriodicDoubleHarrisNonlinearGrowthResult:
@@ -712,11 +713,17 @@ def run_periodic_double_harris_nonlinear_growth_validation(
 
     The gate closes the gap left by the stable cosine-current-sheet checks. It
     builds a periodic double-Harris current sheet, assembles the dense
-    matrix-free reduced-MHD Jacobian on a tiny grid, selects the most unstable
-    real eigenmode, then advances two full nonlinear trajectories: the base
-    sheet and the base sheet plus a small eigenmode perturbation.  The measured
-    difference norm must grow exponentially at a rate close to the frozen-base
-    eigenvalue.
+    matrix-free reduced-MHD Jacobian, selects the most unstable real eigenmode,
+    then advances two full nonlinear trajectories: the base sheet and the base
+    sheet plus a small eigenmode perturbation. The measured difference norm must
+    grow exponentially at the eigenvalue.
+
+    Two conditions make this a test of tearing. A steady source, equal to minus
+    the right-hand side of the base sheet, holds the sheet against its own
+    resistive decay; without it diffusion widens the sheet and lowers the growth
+    rate during the run. The eigenvalue must also change by less than
+    ``max_relative_grid_error`` when the number of points across the sheet is
+    doubled.
     """
     _validate_double_harris_growth_inputs(
         shape=shape,
@@ -731,6 +738,7 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         min_linear_growth_rate=min_linear_growth_rate,
         min_nonlinear_growth_factor=min_nonlinear_growth_factor,
         max_relative_growth_error=max_relative_growth_error,
+        max_relative_grid_error=max_relative_grid_error,
         max_selected_residual_norm=max_selected_residual_norm,
         max_selected_eigenvalue_imag=max_selected_eigenvalue_imag,
     )
@@ -756,14 +764,36 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         selected_eigenvector,
         selected_eigenvalue,
     )
+    fine_grid = CartesianGrid.from_mesh_config(MeshConfig(shape=(2 * shape[0], shape[1])))
+    fine_base = PeriodicDoubleHarrisEquilibrium(
+        width=width,
+        amplitude=amplitude,
+    ).initial_state(fine_grid)
+    fine_eigenvalues, fine_eigenvectors = np.linalg.eig(
+        _dense_matrix(linearized_reduced_mhd_operator(fine_base, params, lengths=fine_grid.lengths))
+    )
+    fine_eigenvalue = complex(fine_eigenvalues[np.argmax(fine_eigenvalues.real)])
+    fine_growth_rate = fine_eigenvalue.real
+    fine_mode_overlap = _fine_mode_overlap(
+        selected_eigenvector,
+        fine_eigenvectors[:, np.abs(fine_eigenvalues - fine_eigenvalue) < 1.0e-6],
+        shape,
+    )
+    relative_grid_error = abs(selected_eigenvalue.real / fine_growth_rate - 1.0)
     perturbation = unflatten_reduced_mhd_state(jnp.asarray(selected_eigenvector), shape)
     perturbed_initial = ReducedMHDState(
         psi=base.psi + perturbation_amplitude * perturbation.psi,
         omega=base.omega + perturbation_amplitude * perturbation.omega,
     )
 
+    base_rhs = reduced_mhd_rhs(base, params, lengths=grid.lengths)
+
     def rhs(state: ReducedMHDState) -> ReducedMHDState:
-        return reduced_mhd_rhs(state, params, lengths=grid.lengths)
+        value = reduced_mhd_rhs(state, params, lengths=grid.lengths)
+        return ReducedMHDState(
+            psi=value.psi - base_rhs.psi,
+            omega=value.omega - base_rhs.omega,
+        )
 
     steps = round(t_end / dt)
     base_trajectory = evolve_rk4(
@@ -814,6 +844,11 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "selected_dense_eigenpair_residual_small": (
             selected_residual_norm <= max_selected_residual_norm
         ),
+        "linear_growth_rate_is_grid_converged": relative_grid_error <= max_relative_grid_error,
+        "fine_grid_mode_is_the_selected_mode": (
+            fine_mode_overlap >= 0.9
+            and abs(fine_eigenvalue.imag) <= max_selected_eigenvalue_imag
+        ),
         "nonlinear_difference_grows": growth_factor >= min_nonlinear_growth_factor,
         "fitted_growth_rate_positive": fitted_growth_rate > 0.0,
         "fitted_growth_matches_frozen_linear_mode": (
@@ -844,15 +879,18 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "selected_residual_norm": selected_residual_norm,
         "fitted_growth_rate": fitted_growth_rate,
         "relative_growth_error": float(relative_growth_error),
+        "fine_grid_growth_rate": fine_growth_rate,
+        "relative_grid_error": float(relative_grid_error),
+        "fine_mode_overlap": fine_mode_overlap,
         "growth_factor": growth_factor,
         "initial_perturbation_norm": float(perturbation_norm[0]),
         "final_perturbation_norm": float(perturbation_norm[-1]),
         "references": {
             "scope": (
                 "Nonlinear periodic reduced-MHD growth gate for an unstable "
-                "double-Harris current sheet. This is a small-grid validation "
-                "of the instability path, not a converged plasmoid/Rutherford "
-                "production result."
+                "double-Harris current sheet held by a steady source. The linear "
+                "rate is compared on doubling nx at fixed ny; the run stops in the "
+                "linear phase, so it is not a Rutherford or plasmoid result."
             ),
             "literature": (
                 "Harris-sheet tearing follows the FKR/Coppi current-sheet "
@@ -875,6 +913,7 @@ def run_periodic_double_harris_nonlinear_growth_validation(
             "min_linear_growth_rate": min_linear_growth_rate,
             "min_nonlinear_growth_factor": min_nonlinear_growth_factor,
             "max_relative_growth_error": max_relative_growth_error,
+            "max_relative_grid_error": max_relative_grid_error,
             "max_selected_residual_norm": max_selected_residual_norm,
             "max_selected_eigenvalue_imag": max_selected_eigenvalue_imag,
         },
@@ -2248,8 +2287,8 @@ def write_periodic_double_harris_nonlinear_growth_validation(
         },
         claim_level="validation",
         claim_scope=(
-            "Small-grid nonlinear growth validation for an unstable periodic "
-            "double-Harris current sheet; not a production plasmoid/Rutherford claim."
+            "Growth-rate validation for an unstable periodic double-Harris "
+            "current sheet; not a production plasmoid/Rutherford claim."
         ),
     )
     return manifest_path, result.validation
@@ -2526,12 +2565,21 @@ def write_periodic_double_harris_parameter_sweep_validation(
 
 def _dense_matrix(operator) -> np.ndarray:
     vector_size = int(operator.shape[0])
-    basis = np.eye(vector_size, dtype=np.float64)
-    columns = [
-        np.asarray(operator(jnp.asarray(basis[:, column])), dtype=np.float64)
-        for column in range(vector_size)
-    ]
-    return np.column_stack(columns)
+    columns = jax.lax.map(operator, jnp.eye(vector_size), batch_size=128)
+    return np.asarray(columns, dtype=np.float64).T
+
+
+def _fine_mode_overlap(mode: np.ndarray, fine_modes: np.ndarray, shape: tuple[int, int]) -> float:
+    """Return the part of ``mode`` that modes on a grid with twice the ``nx`` reproduce.
+
+    The leading rate is degenerate, because the mode can shift along the sheet, so
+    all fine modes of that rate are used. Pairs of fine cells average to one cell.
+    """
+    coarse = fine_modes.reshape(2, shape[0], 2, shape[1], -1).mean(axis=2)
+    coarse = coarse.reshape(mode.size, -1)
+    coarse = np.concatenate((coarse.real, coarse.imag), axis=1)
+    coefficients = np.linalg.lstsq(coarse, mode.ravel(), rcond=1.0e-8)[0]
+    return float(np.linalg.norm(coarse @ coefficients) / np.linalg.norm(mode))
 
 
 def _gauge_residuals(operator, shape: tuple[int, int]) -> dict[str, float]:
@@ -3158,6 +3206,7 @@ def _validate_double_harris_growth_inputs(
     min_linear_growth_rate: float,
     min_nonlinear_growth_factor: float,
     max_relative_growth_error: float,
+    max_relative_grid_error: float,
     max_selected_residual_norm: float,
     max_selected_eigenvalue_imag: float,
 ) -> None:
@@ -3187,6 +3236,8 @@ def _validate_double_harris_growth_inputs(
         raise ValueError("min_nonlinear_growth_factor must be greater than one")
     if max_relative_growth_error <= 0.0:
         raise ValueError("max_relative_growth_error must be positive")
+    if max_relative_grid_error <= 0.0:
+        raise ValueError("max_relative_grid_error must be positive")
     if max_selected_residual_norm <= 0.0:
         raise ValueError("max_selected_residual_norm must be positive")
     if max_selected_eigenvalue_imag <= 0.0:
