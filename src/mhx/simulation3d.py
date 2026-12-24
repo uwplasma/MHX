@@ -15,6 +15,7 @@ from jaxtyping import Array
 from rich.console import Console
 from rich.table import Table
 
+from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.numerics.spectral.pfft import shard_spectral
 from mhx.state.mhd3d import MHD3DParams, MHD3DState, MHD3DTrajectory
@@ -288,16 +289,23 @@ def run_mhd3d(simulation) -> MHD3DResult:
             mhd3d.divergence_linf(final_state.v_hat, k)
         ),
     }
+    record = component_record(equilibrium)
     config = {
         "equations": "mhd3d",
         "shape": list(shape),
+        "lower": [float(bound) for bound in simulation.lower],
+        "upper": [float(bound) for bound in simulation.upper],
+        "guide_field": [float(part) for part in simulation.guide_field],
+        "dissipation_order": int(simulation.dissipation_order),
+        "forced": simulation.forcing is not None,
         "viscosity": float(simulation.viscosity),
         "resistivity": float(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
         "save_every": int(simulation.save_every),
         "integrator": simulation.integrator,
-        "equilibrium": getattr(type(equilibrium), "name", type(equilibrium).__name__),
+        "equilibrium": record["name"],
+        "equilibrium_parameters": record["parameters"],
     }
     return MHD3DResult(
         trajectory=trajectory,

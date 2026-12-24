@@ -266,6 +266,9 @@ def _run_simulation_config(cfg: RunConfig) -> Path:
         claim_level="smoke",
         claim_scope="Config-driven run; not a validation or production claim.",
     )
+    if not result.diagnostics.get("implicit_converged", True):
+        typer.secho(f"backward Euler did not converge; see {diagnostics_path}", err=True)
+        raise typer.Exit(code=1)
     return manifest_path
 
 
@@ -296,15 +299,16 @@ def figures(
         path=figure_dir / "energy_history.png",
     )
     flux_path = plot_flux_contours(final_state, path=figure_dir / "flux_final.png", x=x, y=y)
-    mode = tuple(int(value) for value in diagnostics["diagnostic_mode"])
-    amplitude_path = plot_mode_amplitude(
-        trajectory,
-        mode=mode,
-        path=figure_dir / "mode_amplitude.png",
-    )
     typer.echo(f"wrote {energy_path}")
     typer.echo(f"wrote {flux_path}")
-    typer.echo(f"wrote {amplitude_path}")
+    if "diagnostic_mode" in diagnostics:
+        mode = tuple(int(value) for value in diagnostics["diagnostic_mode"])
+        amplitude_path = plot_mode_amplitude(
+            trajectory,
+            mode=mode,
+            path=figure_dir / "mode_amplitude.png",
+        )
+        typer.echo(f"wrote {amplitude_path}")
     diagnostic_figures, diagnostic_warnings = write_diagnostic_figures_for_run(
         run_dir,
         figure_dir=figure_dir / "diagnostics",

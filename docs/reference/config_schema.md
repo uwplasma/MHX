@@ -58,9 +58,10 @@ in the dissipation, and `sound_speed` and `bulk_viscosity` apply to
 devices. A run
 through `Simulation` prints its setup and timings, then writes
 `config_effective.json`, `diagnostics.json`, `trajectory.npz`, `summary.png`
-and `manifest.json`. The `[diagnostics]` table below applies to the
-`reduced_mhd_linear_tearing` model only; `mhx figures` and `mhx report` read
-its output format.
+and `manifest.json`. It exits with code 1 when backward Euler does not converge
+or the fields are not finite. The `[diagnostics]` table below applies to the two
+2D models, and `mhx figures` and `mhx report` read their output. A 3D model
+raises an error for it.
 
 ## Shipped examples
 
