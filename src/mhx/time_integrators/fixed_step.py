@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 import jax
 import jax.numpy as jnp
 
+from mhx._checks import require_positive
 from mhx.state import ReducedMHDTrajectory
 
 StateT = TypeVar("StateT")
@@ -103,8 +104,7 @@ def advance_rk4(
     Returns:
         The state after ``steps`` steps.
     """
-    if not isinstance(dt, jax.core.Tracer) and dt <= 0.0:
-        raise ValueError("dt must be positive")
+    require_positive("dt must be positive", dt)
     if steps < 0:
         raise ValueError("steps must be non-negative")
 
@@ -150,8 +150,7 @@ def evolve_rk4(
     """
     if steps < 1:
         raise ValueError("steps must be >= 1")
-    if dt <= 0.0:
-        raise ValueError("dt must be positive")
+    require_positive("dt must be positive", dt)
     if save_every < 1:
         raise ValueError("save_every must be >= 1")
     stride = min(save_every, steps)
