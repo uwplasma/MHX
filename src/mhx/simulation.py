@@ -571,6 +571,25 @@ class Simulation:
             "save_every": self.save_every,
             "integrator": self.integrator,
             "dealiasing": self.dealiasing,
+            "solver": {
+                "rtol": self.solver.rtol,
+                "atol": self.solver.atol,
+                "nonlinear_max_steps": self.solver.nonlinear_max_steps,
+                "linear_restart": self.solver.linear_restart,
+                "linear_max_restarts": self.solver.linear_max_restarts,
+                "preconditioner": self.solver.preconditioner,
+            },
+            "diagnostics": {
+                "quantities": list(self.diagnostics.quantities),
+                "mode": list(self.diagnostics.mode),
+                "fit_time_window": (
+                    list(self.diagnostics.fit_time_window)
+                    if self.diagnostics.fit_time_window is not None
+                    else None
+                ),
+                "plugin_modules": list(self.diagnostics.plugin_modules),
+                "plugin_entry_point_groups": list(self.diagnostics.plugin_entry_point_groups),
+            },
             "device_count": device_count,
             "platform": jax.default_backend(),
             "x64": bool(jax.config.x64_enabled),

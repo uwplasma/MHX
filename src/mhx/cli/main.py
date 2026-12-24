@@ -266,7 +266,10 @@ def _run_simulation_config(cfg: RunConfig) -> Path:
         claim_level="smoke",
         claim_scope="Config-driven run; not a validation or production claim.",
     )
-    if not result.diagnostics.get("implicit_converged", True):
+    if not (
+        result.diagnostics.get("implicit_converged", True)
+        and result.diagnostics.get("implicit_linear_converged", True)
+    ):
         typer.secho(f"backward Euler did not converge; see {diagnostics_path}", err=True)
         raise typer.Exit(code=1)
     return manifest_path
