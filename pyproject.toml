@@ -31,7 +31,8 @@ dependencies = [
   "matplotlib",
   "numpy",
   "rich",
-  "solvax",
+  "scipy",
+  "solvax>=0.44.1",
   "typer",
   "tomli; python_version < '3.11'",
 ]
