@@ -44,7 +44,9 @@ result.
 
 Full 3D incompressible MHD: the {cite}`politano1995` Orszag--Tang vortex
 at 192 x 192 x 192 to $t=4$, on one office GPU. The panels show the
-current magnitude as a midplane slice and a maximum projection:
+current magnitude as a midplane slice and a maximum projection. Computed with
+the cutoff $|k| \le n/3$ on a grid divisible by 3; not computed with
+$|k| < n/3$.
 
 ```bash
 python - # mhx.Simulation(shape=(192,)*3, equations="mhd3d", ...) per docs/physics/mhd3d.md

@@ -121,7 +121,8 @@ the normalization audit recorded in the plan.
 The movie shows $|\mathbf{j}|$ from that run on one fixed color scale:
 the midplane slice on the left, the maximum-intensity projection along
 $z$ on the right. Current sheets form, roll up, and fragment through the
-dissipation peak near $t = 2.8$.
+dissipation peak near $t = 2.8$. Computed with the cutoff
+$|k| \le n/3$ on a grid divisible by 3; not computed with $|k| < n/3$.
 
 ## Using it
 
