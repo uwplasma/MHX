@@ -71,6 +71,23 @@ def test_reduced_mhd_rejects_three_dimensional_shapes() -> None:
         mhx.Simulation(shape=(8, 8, 8))
 
 
+@pytest.mark.parametrize("integrator", ["if_rk3", "etdrk4"])
+def test_mhd3d_raises_on_non_finite_fields(integrator) -> None:
+    with (
+        pytest.warns(RuntimeWarning, match="estimated stability limit"),
+        pytest.raises(FloatingPointError, match="non-finite fields at step"),
+    ):
+        make_simulation(integrator=integrator, dt=1.0, t_end=40.0, save_every=5).run()
+
+
+def test_mhd3d_unstable_step_runs_and_is_recorded() -> None:
+    with pytest.warns(RuntimeWarning, match="UNSTABLE TIME STEP") as caught:
+        result = make_simulation(dt=1.0, t_end=2.0).run()
+    assert result.diagnostics["time_step_warning"] == str(caught[0].message)
+    assert np.isfinite(result.diagnostics["final_total_energy"])
+    assert "time_step_warning" not in make_simulation().run().diagnostics
+
+
 @pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
 def test_initial_fields_are_cut_at_the_dealiasing_mask(equations) -> None:
     result = make_simulation(
