@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from mhx.benchmarks import (
     write_linear_tearing_layer_validation,
     write_linear_tearing_timedomain_validation,
 )
+from mhx.benchmarks.tearing_eigen import _solve_harris_tearing_eigenproblem
 from mhx.cli.main import app
 
 
@@ -60,6 +62,56 @@ def test_linear_tearing_eigenvalue_rejects_invalid_inputs() -> None:
         run_linear_tearing_eigenvalue_validation(stable_control_grid_points=32)
 
 
+# Converged rates of the same equations, from 16000 and 32000 points and
+# Richardson extrapolation, for walls at x=+-10.
+CONVERGED_GROWTH_RATES = {
+    (0.9, 250.0): 3.88219e-3,
+    (0.3, 1.0e3): 1.69402e-2,
+    (0.5, 1.0e3): 1.31229e-2,
+    (0.8, 1.0e3): 5.63495e-3,
+    (0.9, 1.0e3): 2.64373e-3,
+    (0.5, 1.0e4): 3.69700e-3,
+}
+
+
+@pytest.mark.parametrize(("wavenumber", "lundquist"), CONVERGED_GROWTH_RATES)
+def test_unresolved_tearing_layer_warns_when_growth_rate_is_wrong(wavenumber, lundquist) -> None:
+    """Wrong rates warn; without a warning the error is below a third of the change here."""
+    converged = CONVERGED_GROWTH_RATES[wavenumber, lundquist]
+    for grid_points in (96, 192, 240, 256, 384):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            solve = _solve_harris_tearing_eigenproblem(
+                grid_points, half_width=10.0, lundquist=lundquist, wavenumber=wavenumber
+            )
+        error = solve.selected_eigenvalue.real / converged - 1.0
+        if caught:
+            assert "not resolved" in str(caught[0].message)
+            assert error > 0.03
+        else:
+            assert 0.0 < error < solve.relative_grid_change / 3.0
+
+
+def test_unresolved_tearing_layer_fails_the_gate() -> None:
+    with pytest.warns(UserWarning, match="not resolved at S=10000"):
+        result = run_linear_tearing_timedomain_validation(lundquist=1.0e4, t_end=10.0)
+    failed = [name for name, ok in result.validation["checks"].items() if not ok]
+    assert failed == ["resistive_layer_is_resolved"]
+
+
+@pytest.mark.parametrize(("half_width", "rate"), [(48.0, 1.121704e-2), (56.0, 1.123065e-2)])
+def test_two_grids_that_miss_the_layer_do_not_confirm_each_other(half_width, rate) -> None:
+    """The rate is 8 to 10 times too large and changes by only a quarter on the coarse grid."""
+    with pytest.warns(UserWarning, match="not resolved"):
+        result = run_linear_tearing_timedomain_validation(
+            grid_points=64, half_width=half_width, lundquist=1.0e3, wavenumber=0.05
+        )
+    assert result.expected_growth_rate > 8.0 * rate
+    assert result.diagnostics["relative_grid_change"] < 0.3
+    assert result.validation["checks"]["resistive_layer_is_resolved"] is False
+    assert result.validation["passed"] is False
+
+
 def test_linear_tearing_dispersion_gates_unstable_band_and_controls() -> None:
     result = run_linear_tearing_dispersion_validation()
     assert result.diagnostics["schema"] == LINEAR_TEARING_DISPERSION_SCHEMA
@@ -94,7 +146,7 @@ def test_linear_tearing_dispersion_rejects_invalid_inputs() -> None:
 
 
 def test_linear_tearing_timedomain_recovers_eigenmode_growth() -> None:
-    result = run_linear_tearing_timedomain_validation(grid_points=96, t_end=40.0)
+    result = run_linear_tearing_timedomain_validation(t_end=40.0)
     assert result.diagnostics["schema"] == LINEAR_TEARING_TIMEDOMAIN_SCHEMA
     assert result.validation["passed"] is True
     assert all(result.validation["checks"].values())
@@ -124,7 +176,7 @@ def test_linear_tearing_timedomain_rejects_invalid_inputs() -> None:
 
 
 def test_linear_tearing_layer_gates_eigenfunction_localization() -> None:
-    result = run_linear_tearing_layer_validation(grid_points=128)
+    result = run_linear_tearing_layer_validation()
     assert result.diagnostics["schema"] == LINEAR_TEARING_LAYER_SCHEMA
     assert result.validation["passed"] is True
     assert all(result.validation["checks"].values())
@@ -192,7 +244,7 @@ def test_write_linear_tearing_eigenvalue_artifacts_and_cli(tmp_path) -> None:
 def test_write_linear_tearing_layer_artifacts_and_cli(tmp_path) -> None:
     manifest_path, validation = write_linear_tearing_layer_validation(
         tmp_path,
-        grid_points=128,
+        grid_points=256,
     )
     assert manifest_path == tmp_path / "manifest.json"
     assert validation["passed"] is True
@@ -213,7 +265,7 @@ def test_write_linear_tearing_layer_artifacts_and_cli(tmp_path) -> None:
             "--outdir",
             str(outdir),
             "--grid-points",
-            "128",
+            "256",
         ],
     )
     assert result.exit_code == 0, result.stdout
@@ -224,7 +276,7 @@ def test_write_linear_tearing_layer_artifacts_and_cli(tmp_path) -> None:
 def test_write_linear_tearing_timedomain_artifacts_and_cli(tmp_path) -> None:
     manifest_path, validation = write_linear_tearing_timedomain_validation(
         tmp_path,
-        grid_points=96,
+        grid_points=192,
         t_end=40.0,
     )
     assert manifest_path == tmp_path / "manifest.json"
@@ -246,7 +298,7 @@ def test_write_linear_tearing_timedomain_artifacts_and_cli(tmp_path) -> None:
             "--outdir",
             str(outdir),
             "--grid-points",
-            "96",
+            "192",
             "--t-end",
             "40.0",
         ],
