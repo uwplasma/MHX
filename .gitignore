@@ -4,7 +4,6 @@ __pycache__/
 .ruff_cache/
 .coverage
 coverage.json
-!badges/coverage.json
 htmlcov/
 .DS_Store
 .venv/

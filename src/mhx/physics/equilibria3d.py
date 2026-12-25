@@ -154,8 +154,26 @@ class ABCFlowEquilibrium:
         return v, seed_field
 
 
+class _TaylorGreen:
+    """The Taylor--Green velocity, and how many box sides must be equal.
+
+    With unequal sides the published fields are not divergence-free.
+    """
+
+    equal_box_sides: ClassVar[int] = 3
+
+    def _velocity(self, x: Array, y: Array, z: Array) -> Array:
+        return self.v0 * jnp.stack(
+            (
+                jnp.sin(x) * jnp.cos(y) * jnp.cos(z),
+                -jnp.cos(x) * jnp.sin(y) * jnp.cos(z),
+                jnp.zeros_like(x),
+            )
+        )
+
+
 @dataclass(frozen=True)
-class TaylorGreenEquilibrium:
+class TaylorGreenEquilibrium(_TaylorGreen):
     """Taylor--Green velocity with the insulating magnetic field of
     Lee, Brachet, Pouquet, Mininni and Rosenberg (2010), class I."""
 
@@ -166,14 +184,6 @@ class TaylorGreenEquilibrium:
 
     def initial_fields(self, shape: tuple[int, int, int]) -> tuple[Array, Array]:
         x, y, z = _grid(shape)
-        zero = jnp.zeros(shape)
-        v = self.v0 * jnp.stack(
-            (
-                jnp.sin(x) * jnp.cos(y) * jnp.cos(z),
-                -jnp.cos(x) * jnp.sin(y) * jnp.cos(z),
-                zero,
-            )
-        )
         b = self.b0 * jnp.stack(
             (
                 jnp.cos(x) * jnp.sin(y) * jnp.sin(z),
@@ -181,39 +191,32 @@ class TaylorGreenEquilibrium:
                 -2.0 * jnp.sin(x) * jnp.sin(y) * jnp.cos(z),
             )
         )
-        return v, b
+        return self._velocity(x, y, z), b
 
 
 @dataclass(frozen=True)
-class TaylorGreenAlternativeEquilibrium:
+class TaylorGreenAlternativeEquilibrium(_TaylorGreen):
     """Lee et al. (2010) alternative insulating Taylor--Green field."""
 
     v0: float = 1.0
     b0: float = 1.0
     name: ClassVar[str] = "taylor_green_a"
+    equal_box_sides: ClassVar[int] = 2
 
     def initial_fields(self, shape: tuple[int, int, int]) -> tuple[Array, Array]:
         x, y, z = _grid(shape)
-        zero = jnp.zeros(shape)
-        v = self.v0 * jnp.stack(
-            (
-                jnp.sin(x) * jnp.cos(y) * jnp.cos(z),
-                -jnp.cos(x) * jnp.sin(y) * jnp.cos(z),
-                zero,
-            )
-        )
         b = self.b0 * jnp.stack(
             (
                 jnp.cos(2 * x) * jnp.sin(2 * y) * jnp.sin(2 * z),
                 -jnp.sin(2 * x) * jnp.cos(2 * y) * jnp.sin(2 * z),
-                zero,
+                jnp.zeros(shape),
             )
         )
-        return v, b
+        return self._velocity(x, y, z), b
 
 
 @dataclass(frozen=True)
-class TaylorGreenConductingEquilibrium:
+class TaylorGreenConductingEquilibrium(_TaylorGreen):
     """Lee et al. (2010) conducting Taylor--Green magnetic field."""
 
     v0: float = 1.0
@@ -222,14 +225,6 @@ class TaylorGreenConductingEquilibrium:
 
     def initial_fields(self, shape: tuple[int, int, int]) -> tuple[Array, Array]:
         x, y, z = _grid(shape)
-        zero = jnp.zeros(shape)
-        v = self.v0 * jnp.stack(
-            (
-                jnp.sin(x) * jnp.cos(y) * jnp.cos(z),
-                -jnp.cos(x) * jnp.sin(y) * jnp.cos(z),
-                zero,
-            )
-        )
         b = self.b0 * jnp.stack(
             (
                 jnp.sin(2 * x) * jnp.cos(2 * y) * jnp.cos(2 * z),
@@ -237,7 +232,7 @@ class TaylorGreenConductingEquilibrium:
                 -2 * jnp.cos(2 * x) * jnp.cos(2 * y) * jnp.sin(2 * z),
             )
         )
-        return v, b
+        return self._velocity(x, y, z), b
 
 
 __all__ = [
