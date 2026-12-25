@@ -390,3 +390,35 @@ def test_checked_strong_scaling_measurements_are_finite_and_faster() -> None:
         assert speedup[-1] > 1.5
 
     assert (ROOT / "docs" / "_static" / "readme" / "strong_scaling.png").is_file()
+
+
+@pytest.mark.parametrize(
+    ("equations", "setting", "value"),
+    [
+        ("compressible", "integrator", "etdrk4"),
+        ("compressible", "dissipation_order", 2),
+        ("compressible", "forcing", object()),
+        ("compressible", "terms", (object(),)),
+        ("compressible", "dealiasing", "none"),
+        ("mhd3d", "terms", (object(),)),
+        ("mhd3d", "dealiasing", "none"),
+        ("reduced_mhd", "dissipation_order", 2),
+        ("reduced_mhd", "forcing", object()),
+    ],
+)
+def test_settings_the_model_ignores_are_rejected(equations, setting, value) -> None:
+    shape = (8, 8) if equations == "reduced_mhd" else (8, 8, 4)
+    mhx.Simulation(equations=equations, shape=shape)
+    with pytest.raises(ValueError, match=f"{equations}.*does not support {setting}"):
+        mhx.Simulation(equations=equations, shape=shape, **{setting: value})
+
+
+def test_supported_model_settings_are_still_accepted() -> None:
+    mhx.Simulation(
+        equations="mhd3d",
+        shape=(8, 8, 4),
+        integrator="etdrk4",
+        dissipation_order=2,
+        forcing=object(),
+    )
+    mhx.Simulation(terms=(object(),), dealiasing="none")

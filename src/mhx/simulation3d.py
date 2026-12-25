@@ -191,6 +191,40 @@ class MHD3DResult:
         return output
 
 
+def resolved_initial_fields(
+    simulation, k: Array, mask: Array, mesh: Mesh | None = None
+) -> tuple[Array, Array]:
+    """Return the spectral ``(v, b)``, solenoidal and cut at the dealiasing mask.
+
+    Modes above the mask would enter the products and return as aliasing
+    errors. The products are cut there, so no such mode grows back.
+    """
+    equilibrium, equations = simulation.equilibrium, simulation.equations
+    if not hasattr(equilibrium, "initial_fields"):
+        raise TypeError(
+            f"equations={equations!r} needs a 3D equilibrium with initial_fields, "
+            "for example mhx.OrszagTang3DEquilibrium()"
+        )
+    sides = getattr(equilibrium, "equal_box_sides", 1)
+    lengths = [b - a for a, b in zip(simulation.lower, simulation.upper, strict=True)][:sides]
+    traced = any(isinstance(length, jax.core.Tracer) for length in lengths)
+    if sides > 1 and not traced and not np.allclose(lengths, lengths[0], rtol=1.0e-5, atol=0.0):
+        raise ValueError(
+            f"{type(equilibrium).__name__} needs a box with equal {'xyz'[:sides]} sides; "
+            "its fields are not divergence-free otherwise"
+        )
+    velocity, magnetic = equilibrium.initial_fields(simulation.shape)
+    fields = tuple(
+        mhd3d.project(mhd3d.to_spectral(field, mesh=mesh), k) * mask
+        for field in (velocity, magnetic)
+    )
+    if sides > 1 and traced:
+        length_array = jnp.asarray(lengths)
+        equal = jnp.allclose(length_array, length_array[0], rtol=1.0e-5, atol=0.0)
+        fields = tuple(jnp.where(equal, field, jnp.nan) for field in fields)
+    return fields
+
+
 def run_mhd3d(simulation) -> MHD3DResult:
     """Execute the 3D path for a configured :class:`mhx.Simulation`."""
     shape = simulation.shape
@@ -199,12 +233,6 @@ def run_mhd3d(simulation) -> MHD3DResult:
         for lower, upper in zip(simulation.lower, simulation.upper, strict=True)
     )
     equilibrium = simulation.equilibrium
-    if not hasattr(equilibrium, "initial_fields"):
-        raise TypeError(
-            "equations='mhd3d' needs a 3D equilibrium with initial_fields, "
-            "for example mhx.OrszagTang3DEquilibrium()"
-        )
-
     mesh: Mesh | None = None
     device_count = simulation.device_count or 1
     if device_count > 1:
@@ -222,11 +250,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
     k = mhd3d.wavevectors(shape, lengths)
     mask = mhd3d.two_thirds_mask_rfft(shape)
 
-    velocity, magnetic = equilibrium.initial_fields(shape)
-    state0 = MHD3DState(
-        v_hat=mhd3d.project(mhd3d.to_spectral(velocity, mesh=mesh), k),
-        b_hat=mhd3d.project(mhd3d.to_spectral(magnetic, mesh=mesh), k),
-    )
+    state0 = MHD3DState(*resolved_initial_fields(simulation, k, mask, mesh))
     state0 = jax.tree.map(lambda leaf: shard_spectral(leaf, mesh), state0)
     decay = mhd3d.decay_rates(params, k)
 
