@@ -17,6 +17,8 @@ mesh and splits the first grid axis:
 ```python
 result = mhx.Simulation(
     shape=(1024, 1024),
+    dt=1.0e-3,
+    save_every=200,
     device_count=2,
 ).run()
 ```
@@ -39,6 +41,7 @@ equilibria = tuple(
 
 result = mhx.Simulation(
     shape=(256, 256),
+    dt=1.0e-2,
     device_count=4,
 ).run_ensemble(equilibria)
 ```
@@ -170,6 +173,8 @@ equilibria = tuple(
 
 result = mhx.Simulation(
     shape=(1024, 1024),
+    dt=1.0e-3,
+    save_every=200,
     device_count=2,
 ).run_ensemble(equilibria)
 ```
