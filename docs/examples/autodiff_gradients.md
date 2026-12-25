@@ -16,6 +16,7 @@ import jax.numpy as jnp
 
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral, to_spectral_state
 from mhx.grids import CartesianGrid
+from mhx.numerics.spectral import parseval_weight
 from mhx.physics import CosineTearingEquilibrium
 from mhx.state import ReducedMHDParams
 from mhx.time_integrators import evolve_rk4
@@ -36,10 +37,12 @@ def loss(resistivity):
     params = ReducedMHDParams(resistivity=resistivity, viscosity=5.0e-3)
 
     def rhs(state):
-        return reduced_mhd_rhs_spectral(state, params, lengths=grid.lengths)
+        return reduced_mhd_rhs_spectral(
+            state, params, lengths=grid.lengths, ny=grid.shape[1]
+        )
 
     trajectory = evolve_rk4(state0, rhs, dt=2.0e-2, steps=20, save_every=20)
-    return jnp.sum(jnp.abs(trajectory.states.psi[-1]) ** 2)
+    return jnp.sum(parseval_weight(grid.shape) * jnp.abs(trajectory.states.psi[-1]) ** 2)
 ```
 
 ## Run
