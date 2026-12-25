@@ -46,7 +46,7 @@ def two_thirds_mask_rfft(shape: tuple[int, int, int]) -> Array:
     """Two-thirds dealiasing mask on the half-spectrum grid."""
     keep = []
     for axis, points in enumerate(shape):
-        limit = points // 3
+        limit = (points - 1) // 3  # 3 * limit must be strictly below points.
         if axis < 2:
             modes = jnp.abs(jnp.fft.fftfreq(points, d=1.0 / points))
         else:
