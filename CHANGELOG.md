@@ -4,6 +4,10 @@ MHX uses semantic-versioned pre-releases while the rebuilt solver API matures.
 
 ## Unreleased
 
+- Reverse-mode gradients through `backward_euler_step` and
+  `evolve_backward_euler` now work; they raised an error before. Both modes use
+  the implicit function theorem, so the derivative of a step that did not
+  converge is NaN, and the preconditioner must be linear.
 - Tearing eigenvalue solves now warn, and their gates fail, when the growth rate
   changes by more than 50 % on a grid twice as coarse or the grid step is larger
   than 1.5 widths of the resistive layer. The dispersion scan uses 448 points and
