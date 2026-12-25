@@ -112,7 +112,7 @@ Two limits constrain $\Delta t$:
    where $k_{\max}$ is the shortest wave of the grid, since the filter does not
    act on diffusion. This limit is exact. The
    `hyper_resistivity` term scales as $\Delta x^4/\eta_4$, limits the step
-   first when active, and is not checked.
+   first when active.
 
 A 2D RK4 run above either limit, or a 3D `mhd3d` run above the wave limit,
 continues with the given step and says that it is unstable: it gives a
@@ -120,6 +120,10 @@ continues with the given step and says that it is unstable: it gives a
 and saves it as `time_step_warning` with the diagnostics, or with the
 configuration of an ensemble. The text names the step, the limit and the step
 to set. Finite results of such a run can still be wrong.
+
+Compressible runs and the `hyper_resistivity` term have no such check. For
+them, the absence of a warning does not mean that the step is stable: repeat
+the run with half the step and compare.
 
 `Simulation.run` checks each saved state and raises `FloatingPointError` when
 the fields stop being finite.
