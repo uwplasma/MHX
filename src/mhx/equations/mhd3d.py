@@ -23,6 +23,7 @@ import jax.numpy as jnp
 from jax.sharding import Mesh
 from jaxtyping import Array
 
+from mhx.numerics.spectral import parseval_weight
 from mhx.numerics.spectral.pfft import pfft3, pifft3, spectral_shape
 from mhx.state.mhd3d import MHD3DParams, MHD3DState
 
@@ -54,21 +55,6 @@ def two_thirds_mask_rfft(shape: tuple[int, int, int]) -> Array:
     return (
         keep[0][:, None, None] & keep[1][None, :, None] & keep[2][None, None, :]
     )
-
-
-def parseval_weight(shape: tuple[int, int, int]) -> Array:
-    """Mode weights so half-spectrum sums equal full-spectrum sums.
-
-    Interior ``kz`` modes represent themselves and their conjugates, so
-    they count twice. The ``kz = 0`` plane, and the Nyquist plane for even
-    ``nz``, count once.
-    """
-    nzr = shape[2] // 2 + 1
-    weight = 2.0 * jnp.ones(nzr)
-    weight = weight.at[0].set(1.0)
-    if shape[2] % 2 == 0:
-        weight = weight.at[-1].set(1.0)
-    return weight[None, None, :]
 
 
 def curl_hat(field_hat: Array, k: Array) -> Array:
