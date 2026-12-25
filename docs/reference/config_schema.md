@@ -20,7 +20,7 @@ Write a starter file with `mhx init <path>`, then run it with
 | `reduced_mhd_linear_tearing` | [reduced MHD](../physics/reduced_mhd.md), lightweight smoke workflow with diagnostics plugins | 2 entries | `rk4`, `backward_euler` |
 | `reduced_mhd` | reduced MHD through `mhx.Simulation` | 2 entries | `rk4`, `backward_euler` |
 | `mhd3d` | [3D incompressible MHD](../physics/mhd3d.md) | 3 entries | `if_rk3` (`rk4` selects it), `etdrk4` |
-| `compressible` | [subsonic compressible MHD](../physics/compressible.md) | 3 entries | `if_rk3` (`rk4` selects it), `etdrk4` |
+| `compressible` | [subsonic compressible MHD](../physics/compressible.md) | 3 entries | `if_rk3` (`rk4` selects it) |
 
 The mesh has two or three entries to match the model. `mesh.lower` and
 `mesh.upper` default to `0` and `2*pi` on every axis, and `Simulation` runs
@@ -52,10 +52,11 @@ device_count = 2
 ```
 
 The `guide_field`, `dissipation_order`, `sound_speed` and `bulk_viscosity`
-keys apply to the 3D models (`dissipation_order` is the power of the Laplacian
-in the dissipation, and `sound_speed` and `bulk_viscosity` apply to
-`compressible`). `numerics.device_count` shards one run across that many
-devices. A run
+keys apply to the 3D models: `dissipation_order`, the power of the Laplacian
+in the dissipation, to `mhd3d`, and `sound_speed` and `bulk_viscosity` to
+`compressible`. `Simulation` raises an error for a `dissipation_order`,
+`rhs_terms`, `dealiasing` or integrator that the model does not use.
+`numerics.device_count` shards one run across that many devices. A run
 through `Simulation` prints its setup and timings, then writes
 `config_effective.json`, `diagnostics.json`, `trajectory.npz`, `summary.png`
 and `manifest.json`. The `[diagnostics]` table below applies to the
