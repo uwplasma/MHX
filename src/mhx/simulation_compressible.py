@@ -8,6 +8,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.sharding import Mesh
 from rich.console import Console
 from rich.table import Table
 
@@ -18,6 +19,7 @@ from mhx.equations.compressible import (
     CompressibleState,
     compressible_nonlinear,
 )
+from mhx.numerics.spectral.pfft import shard_spectral
 from mhx.run_loop import run_chunks, stack_states
 from mhx.simulation3d import resolved_initial_fields
 from mhx.state.mhd3d import MHD3DTrajectory
@@ -209,6 +211,23 @@ def run_compressible(simulation) -> CompressibleResult:
     )
     equilibrium = simulation.equilibrium
 
+    mesh: Mesh | None = None
+    device_count = 1 if simulation.device_count is None else simulation.device_count
+    if device_count < 1:
+        raise ValueError(f"device_count must be at least 1, got {device_count}")
+    if device_count > 1:
+        devices = jax.devices()[:device_count]
+        if len(devices) < device_count:
+            raise ValueError(
+                f"requested device_count={device_count}, "
+                f"only {len(devices)} JAX device(s) available"
+            )
+        if shape[0] % device_count or shape[1] % device_count:
+            raise ValueError(
+                "shape[0] and shape[1] must divide evenly by device_count"
+            )
+        mesh = Mesh(np.asarray(devices), axis_names=("x",))
+
     params = CompressibleParams(
         sound_speed=simulation.sound_speed,
         viscosity=simulation.viscosity,
@@ -219,13 +238,14 @@ def run_compressible(simulation) -> CompressibleResult:
     k = mhd3d.wavevectors(shape, lengths)
     mask = mhd3d.two_thirds_mask_rfft(shape)
 
-    u_hat, b_hat = resolved_initial_fields(simulation, k, mask)
+    u_hat, b_hat = resolved_initial_fields(simulation, k, mask, mesh)
     spectral = mhd3d.spectral_shape(shape)
     state0 = CompressibleState(
         lnrho_hat=jnp.zeros(spectral, dtype=complex),
         u_hat=u_hat,
         b_hat=b_hat,
     )
+    state0 = jax.tree.map(lambda leaf: shard_spectral(leaf, mesh), state0)
     zero_decay = CompressibleState(
         lnrho_hat=jnp.zeros(spectral),
         u_hat=jnp.zeros((3, *spectral)),
@@ -233,7 +253,9 @@ def run_compressible(simulation) -> CompressibleResult:
     )
 
     def nonlinear(state: CompressibleState) -> CompressibleState:
-        return compressible_nonlinear(state, params, shape=shape, k=k, mask=mask)
+        return compressible_nonlinear(
+            state, params, shape=shape, k=k, mask=mask, mesh=mesh
+        )
 
     def advance(state: CompressibleState, steps: int):
         saved = evolve_if_rk3(
@@ -254,14 +276,16 @@ def run_compressible(simulation) -> CompressibleResult:
     trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
 
     final = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
-    lnrho = mhd3d.to_physical(final.lnrho_hat[None], shape=shape)[0]
+    lnrho = mhd3d.to_physical(final.lnrho_hat[None], shape=shape, mesh=mesh)[0]
     diagnostics: dict[str, object] = {
         "final_density_relative_spread": float(jnp.std(jnp.exp(lnrho))),
         "final_magnetic_divergence_linf": float(
             mhd3d.divergence_linf(final.b_hat, k)
         ),
         "final_velocity_max": float(
-            jnp.max(jnp.abs(mhd3d.to_physical(final.u_hat, shape=shape)))
+            jnp.max(
+                jnp.abs(mhd3d.to_physical(final.u_hat, shape=shape, mesh=mesh))
+            )
         ),
     }
     record = component_record(equilibrium)
@@ -290,5 +314,5 @@ def run_compressible(simulation) -> CompressibleResult:
         diagnostics=diagnostics,
         compile_seconds=chunks.compile_seconds,
         run_seconds=chunks.run_seconds,
-        device_count=1,
+        device_count=device_count,
     )
