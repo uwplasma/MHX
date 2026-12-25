@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-import time
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
@@ -17,13 +17,15 @@ from rich.console import Console
 from rich.table import Table
 from solvax import shard_batch
 
+from mhx.diagnostics import total_energy
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral
 from mhx.grids import CartesianGrid
 from mhx.io import write_reduced_mhd_trajectory_npz
 from mhx.parallel import make_device_mesh
 from mhx.physics import Equilibrium
+from mhx.run_loop import run_chunks, stack_states
 from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
-from mhx.time_integrators import evolve_rk4
+from mhx.time_integrators import advance_rk4
 
 if TYPE_CHECKING:
     from mhx.simulation import Simulation
@@ -59,9 +61,12 @@ class EnsembleResult:
     """Trajectories and timings for an independent simulation ensemble.
 
     The leading field axis selects the case; the next axis selects saved time.
+    ``finite`` is false for each case whose saved fields or final energy
+    are not finite.
     """
 
     trajectory: ReducedMHDTrajectory
+    finite: np.ndarray
     grid: CartesianGrid
     config: dict[str, object]
     compile_seconds: float
@@ -116,7 +121,7 @@ class EnsembleResult:
                     "equilibrium": self.config["equilibria"][case],
                     "case": case,
                 },
-                diagnostics={"case": case},
+                diagnostics={"case": case, "finite": bool(self.finite[case])},
             )
         return output
 
@@ -225,53 +230,59 @@ def run_ensemble(
             lengths=grid.lengths,
             terms=simulation.terms,
             dealiasing=simulation.dealiasing,
+            ny=simulation.shape[1],
         )
         return jnp.stack((rhs.psi, rhs.omega))
 
     batched_rhs = jax.vmap(single_rhs)
 
-    def integrate_local(fields: jax.Array) -> jax.Array:
-        fields_hat = jnp.fft.fftn(fields, axes=(-2, -1))
-        trajectory_hat = evolve_rk4(
-            fields_hat,
-            batched_rhs,
-            dt=simulation.dt,
-            steps=simulation.steps,
-            save_every=simulation.save_every,
-        )
-        physical = jnp.fft.ifftn(
-            trajectory_hat.states,
-            axes=(-2, -1),
-        ).real
-        return jnp.moveaxis(physical, 1, 0)
+    def advance(fields_hat: jax.Array, steps: int):
+        def advance_local(local_hat: jax.Array):
+            local_hat = advance_rk4(local_hat, batched_rhs, dt=simulation.dt, steps=steps)
+            return local_hat, jnp.fft.irfft2(local_hat, s=simulation.shape)
 
-    integrate = shard_batch(
-        integrate_local,
-        mesh=mesh,
-        input_rank=4,
-        output_rank=5,
+        sharded = shard_batch(advance_local, mesh=mesh, input_rank=4, output_rank=4)
+        return *sharded(fields_hat), None
+
+    def stable_dt(fields: jax.Array) -> jax.Array:
+        states = ReducedMHDState(psi=fields[:, 0], omega=fields[:, 1])
+        return jnp.nanmin(jax.vmap(simulation._stable_dt)(states))
+
+    chunks = run_chunks(
+        advance,
+        jax.jit(jnp.fft.rfft2)(initial_fields),
+        initial_fields,
+        dt=simulation.dt,
+        steps=simulation.steps,
+        save_every=simulation.save_every,
+        stable_dt=stable_dt,
+        stop=False,
+        verbose=simulation.verbose,
     )
-    compile_start = time.perf_counter()
-    executable = jax.jit(integrate).lower(initial_fields).compile()
-    compile_seconds = time.perf_counter() - compile_start
+    fields = stack_states(chunks.states, axis=1)
 
-    run_start = time.perf_counter()
-    fields = executable(initial_fields)
-    jax.block_until_ready(fields)
-    run_seconds = time.perf_counter() - run_start
+    def case_is_finite(case: jax.Array) -> jax.Array:
+        final = ReducedMHDState(psi=case[-1, 0], omega=case[-1, 1])
+        energy = total_energy(final, lengths=grid.lengths)
+        return jnp.isfinite(case).all() & jnp.isfinite(energy)
 
-    stride = min(simulation.save_every, simulation.steps)
-    step_numbers = list(range(stride, simulation.steps + 1, stride))
-    if step_numbers[-1] != simulation.steps:
-        step_numbers.append(simulation.steps)
+    replicated = NamedSharding(mesh, PartitionSpec())
+    finite = np.asarray(jax.jit(jax.vmap(case_is_finite), out_shardings=replicated)(fields))
+    if not finite.all():
+        warnings.warn(
+            f"non-finite fields or energy in cases {np.flatnonzero(~finite).tolist()}; reduce dt.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
     trajectory = ReducedMHDTrajectory(
-        times=jnp.asarray(step_numbers) * simulation.dt,
+        times=chunks.times,
         states=ReducedMHDState(psi=fields[:, :, 0], omega=fields[:, :, 1]),
     )
     config = simulation._config(device_count)
     del config["equilibrium"]
     result = EnsembleResult(
         trajectory=trajectory,
+        finite=finite,
         grid=grid,
         config={
             **config,
@@ -279,8 +290,8 @@ def run_ensemble(
             "ensemble_size": len(cases),
             "parallel_axis": "case",
         },
-        compile_seconds=compile_seconds,
-        run_seconds=run_seconds,
+        compile_seconds=chunks.compile_seconds,
+        run_seconds=chunks.run_seconds,
         device_count=device_count,
     )
     if simulation.verbose and jax.process_index() == 0:

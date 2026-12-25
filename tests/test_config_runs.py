@@ -374,9 +374,7 @@ def test_cli_exits_with_an_error_when_only_linear_solver_fails(
     assert "did not converge" in result.output
 
 
-def test_cli_exits_with_an_error_when_fields_or_diagnostics_are_nonfinite(
-    tmp_path: Path,
-) -> None:
+def test_cli_reports_a_run_that_stops_on_nonfinite_values(tmp_path: Path) -> None:
     config = load_config(EXAMPLES / "double_harris.toml")
     config = replace(
         config,
@@ -397,5 +395,39 @@ def test_cli_exits_with_an_error_when_fields_or_diagnostics_are_nonfinite(
     path.write_text(config.to_toml(), encoding="utf-8")
     result = CliRunner().invoke(app, ["run", str(path)])
     assert result.exit_code == 1
-    assert "nonfinite" in result.output.lower()
-    assert (tmp_path / "bad" / "diagnostics.json").exists()
+    error = json.loads((tmp_path / "bad" / "diagnostics.json").read_text())["error"]
+    assert "Reduce dt" in error
+    assert error in result.output
+
+
+def test_cli_exits_with_an_error_when_only_a_diagnostic_is_nonfinite(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "taylor_green_3d.toml"), tmp_path / "run")
+    config = replace(
+        config,
+        mesh=replace(config.mesh, shape=(8, 8, 4)),
+        time=replace(config.time, t1=1.0, dt=0.5, save_every=1),
+        physics=PhysicsConfig(
+            model="compressible",
+            equilibrium="orszag_tang_3d",
+            resistivity=5.0e-3,
+            viscosity=5.0e-3,
+        ),
+    )
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert "diagnostics are not finite" in result.output
+    assert (tmp_path / "run" / "trajectory.npz").exists()
+
+
+def test_run_with_one_saved_state_has_no_growth_rate(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    config = replace(config, time=replace(config.time, save_every=100))
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 0, result.output
+    diagnostics = json.loads((tmp_path / "run" / "diagnostics.json").read_text())
+    assert diagnostics["fit_sample_count"] == 1.0
+    assert diagnostics["gamma_fit"] is None
