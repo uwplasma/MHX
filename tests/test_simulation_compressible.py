@@ -67,14 +67,18 @@ def test_compressible_validation_and_equilibrium_errors() -> None:
         mhx.Simulation(shape=(8, 8), equations="unknown")
 
 
-def test_compressible_sharded_simulation_matches_single_device() -> None:
+def test_compressible_sharded_simulation_matches_single_device(tmp_path) -> None:
     """The device_count path through compressible Simulation matches 1 device."""
     if jax.device_count() < 2:
         pytest.skip("needs the multi-device conftest environment")
 
-    single = make_simulation(device_count=None).run()
-    sharded = make_simulation(device_count=2).run()
+    # Four steps saved every three, so the last compiled chunk is shorter.
+    steps = dict(dt=2.0e-3, t_end=8.0e-3, save_every=3)
+    single = make_simulation(**steps).run()
+    sharded = make_simulation(**steps, device_count=2).run()
     assert sharded.device_count == 2
+    assert sharded.trajectory.times.shape == (2,)
+    assert sharded.save(tmp_path / "sharded.npz").exists()
     for field in ("lnrho_hat", "u_hat", "b_hat"):
         ref = np.asarray(getattr(single.final_state, field))
         got = np.asarray(getattr(sharded.final_state, field))

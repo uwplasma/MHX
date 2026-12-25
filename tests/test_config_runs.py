@@ -15,6 +15,7 @@ from mhx import Simulation
 from mhx.benchmarks.orszag_tang import orszag_tang_initial_state
 from mhx.cli.main import _jsonable, app
 from mhx.config import (
+    DiagnosticsConfig,
     MeshConfig,
     NumericsConfig,
     PhysicsConfig,
@@ -305,3 +306,128 @@ def test_registry_metadata_handles_equilibria_without_dataclass_fields() -> None
 def test_mesh_entries_must_not_be_none() -> None:
     with pytest.raises(ValueError, match="mesh.lower must not be None"):
         MeshConfig.from_mapping({"shape": [8, 8], "lower": None})
+
+
+def test_solver_and_diagnostics_settings_reach_the_run(tmp_path: Path) -> None:
+    base = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path)
+    strict = replace(base, numerics=NumericsConfig(time_integrator="backward_euler"))
+    loose = replace(
+        strict, numerics=replace(strict.numerics, rtol=0.5, atol=1.0, preconditioner="none")
+    )
+    loose = replace(loose, diagnostics=DiagnosticsConfig(quantities=("mode_growth",), mode=(2, 1)))
+    strict_result, loose_result = (
+        Simulation.from_config(item, verbose=False).run().diagnostics for item in (strict, loose)
+    )
+    key = "implicit_nonlinear_iterations"
+    assert loose_result[key] < strict_result[key]
+    assert loose_result["diagnostic_mode"] == [2, 1]
+    assert "final_total_energy" in loose_result
+
+    three_d = load_config(EXAMPLES / "orszag_tang_3d.toml")
+    with pytest.raises(ValueError, match="does not use .diagnostics."):
+        Simulation.from_config(replace(three_d, diagnostics=DiagnosticsConfig(mode=(2, 1))))
+
+
+def test_figures_and_report_read_a_simulation_run(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    for command in (["run", str(path)], ["figures", str(tmp_path / "run")]):
+        result = CliRunner().invoke(app, command)
+        assert result.exit_code == 0, result.output
+    assert (tmp_path / "run" / "figures" / "mode_amplitude.png").exists()
+    assert CliRunner().invoke(app, ["report", str(tmp_path / "run")]).exit_code == 0
+
+
+def test_cli_exits_with_an_error_when_backward_euler_fails(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    config = replace(
+        config,
+        numerics=NumericsConfig(time_integrator="backward_euler", nonlinear_max_steps=1),
+    )
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert (tmp_path / "run" / "trajectory.npz").exists()
+
+
+def test_cli_exits_with_an_error_when_only_linear_solver_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+
+    real_run = Simulation.run
+
+    def fake_run(self: Simulation):
+        result = real_run(self)
+        result.diagnostics["implicit_converged"] = True
+        result.diagnostics["implicit_linear_converged"] = False
+        return result
+
+    monkeypatch.setattr(Simulation, "run", fake_run)
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert "did not converge" in result.output
+
+
+def test_cli_reports_a_run_that_stops_on_nonfinite_values(tmp_path: Path) -> None:
+    config = load_config(EXAMPLES / "double_harris.toml")
+    config = replace(
+        config,
+        output_dir=tmp_path / "bad",
+        mesh=replace(config.mesh, shape=(16, 16)),
+        time=replace(config.time, t0=0.0, t1=0.08, dt=0.02, save_every=2),
+        physics=replace(
+            config.physics,
+            equilibrium_parameters={
+                "perturbation_amplitude": 1e210,
+                "perturbation_mode": [2, 1],
+                "width": 0.4,
+            },
+        ),
+        numerics=replace(config.numerics, time_integrator="rk4"),
+    )
+    path = tmp_path / "bad.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    error = json.loads((tmp_path / "bad" / "diagnostics.json").read_text())["error"]
+    assert "Reduce dt" in error
+    assert error in result.output
+
+
+def test_cli_exits_with_an_error_when_only_a_diagnostic_is_nonfinite(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "taylor_green_3d.toml"), tmp_path / "run")
+    config = replace(
+        config,
+        mesh=replace(config.mesh, shape=(8, 8, 4)),
+        time=replace(config.time, t1=1.0, dt=0.5, save_every=1),
+        physics=PhysicsConfig(
+            model="compressible",
+            equilibrium="orszag_tang_3d",
+            resistivity=5.0e-3,
+            viscosity=5.0e-3,
+        ),
+    )
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 1
+    assert "diagnostics are not finite" in result.output
+    assert (tmp_path / "run" / "trajectory.npz").exists()
+
+
+def test_run_with_one_saved_state_has_no_growth_rate(tmp_path: Path) -> None:
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    config = replace(config, time=replace(config.time, save_every=100))
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 0, result.output
+    diagnostics = json.loads((tmp_path / "run" / "diagnostics.json").read_text())
+    assert diagnostics["fit_sample_count"] == 1.0
+    assert diagnostics["gamma_fit"] is None

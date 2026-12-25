@@ -3,31 +3,33 @@
 from __future__ import annotations
 
 import math
-import time
 import warnings
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 from rich.console import Console
 from rich.table import Table
 
-from mhx.config import RunConfig
+from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
-from mhx.ensemble import EnsembleResult, run_ensemble
+from mhx.ensemble import EnsembleResult, component_record, run_ensemble
 from mhx.equations.reduced_mhd import (
     current_density,
     reduced_mhd_rhs,
     reduced_mhd_rhs_spectral,
-    to_physical_trajectory,
+    stream_function,
+    to_physical_state,
     to_spectral_state,
 )
 from mhx.grids import CartesianGrid
 from mhx.io import write_reduced_mhd_trajectory_npz
 from mhx.numerics import spectral_diffusion_preconditioner
+from mhx.numerics.spectral import gradient
 from mhx.parallel import make_spatial_sharding, shard_state
 from mhx.physics import (
     Equilibrium,
@@ -36,10 +38,15 @@ from mhx.physics import (
     build_equilibrium,
     build_physics_terms,
 )
+from mhx.run_loop import require_finite_energy, run_chunks, stack_states
 from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
-from mhx.time_integrators import evolve_backward_euler, evolve_rk4
+from mhx.time_integrators import advance_rk4, evolve_backward_euler
 
 Integrator = Literal["rk4", "backward_euler"]
+
+# RK4 is stable for dt * rate up to these values on the two axes.
+RK4_REAL_LIMIT = 2.785
+RK4_IMAGINARY_LIMIT = 2.0 * math.sqrt(2.0)
 
 
 @dataclass(frozen=True)
@@ -219,6 +226,9 @@ class Simulation:
         device_count: Number of JAX devices. Leave unset for one device.
         verbose: Print configuration and timing information.
         terms: Extra MHX physics terms applied to the right-hand side.
+        solver: Tolerances, iteration limits and preconditioner of the
+            ``"backward_euler"`` integrator. Its other entries are not read.
+        diagnostics: Diagnostics of a 2D run, besides energy and divergence.
     """
 
     shape: tuple[int, int] = (64, 64)
@@ -247,6 +257,8 @@ class Simulation:
     forcing: object | None = None
     sound_speed: float = 1.0
     bulk_viscosity: float = 0.0
+    solver: NumericsConfig = NumericsConfig()
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig(quantities=("energy", "divergence_error"))
 
     def __post_init__(self) -> None:
         """Reject invalid settings before JAX starts a compilation."""
@@ -275,6 +287,11 @@ class Simulation:
         if self.integrator not in ("rk4", "backward_euler"):
             raise ValueError("integrator must be 'rk4' or 'backward_euler'")
         self._validate_time_settings()
+        if self.integrator == "rk4" and self.dt > self._diffusive_dt():
+            raise ValueError(
+                f"dt = {self.dt:g} is above the RK4 stability limit "
+                f"{self._diffusive_dt():.3g} of the diffusion terms on this grid"
+            )
 
     @classmethod
     def from_config(cls, config: RunConfig, *, verbose: bool = True) -> Simulation:
@@ -308,6 +325,8 @@ class Simulation:
                 f"equilibrium {physics.equilibrium!r} does not provide {builder}() "
                 f"required by physics.model {physics.model!r}"
             )
+        if physics.model != "reduced_mhd" and config.diagnostics != DiagnosticsConfig():
+            raise ValueError(f"physics.model {physics.model!r} does not use [diagnostics]")
         terms = build_physics_terms(
             physics.rhs_terms,
             physics.term_parameters,
@@ -334,6 +353,8 @@ class Simulation:
             dissipation_order=physics.dissipation_order,
             sound_speed=physics.sound_speed,
             bulk_viscosity=physics.bulk_viscosity,
+            solver=config.numerics,
+            diagnostics=config.diagnostics,
         )
 
     def _validate_time_settings(self) -> None:
@@ -349,6 +370,27 @@ class Simulation:
         step_count = self.t_end / self.dt
         if not math.isclose(step_count, round(step_count), rel_tol=1.0e-10, abs_tol=1.0e-10):
             raise ValueError("t_end must be an integer multiple of dt")
+        self._reject_unused_settings()
+
+    def _reject_unused_settings(self) -> None:
+        """Refuse settings that the chosen model would silently ignore."""
+        requested = {
+            "integrator='etdrk4'": self.integrator == "etdrk4",
+            "dissipation_order": self.dissipation_order != 1,
+            "forcing": self.forcing is not None,
+            "terms": bool(self.terms),
+            "dealiasing='none'": self.dealiasing == "none",
+        }
+        unused = {
+            "reduced_mhd": ("dissipation_order", "forcing"),
+            "mhd3d": ("terms", "dealiasing='none'"),
+            "compressible": tuple(requested),
+        }[self.equations]
+        ignored = [name for name in unused if requested[name]]
+        if ignored:
+            raise ValueError(
+                f"equations={self.equations!r} does not support {', '.join(ignored)}"
+            )
 
     @property
     def steps(self) -> int:
@@ -409,80 +451,102 @@ class Simulation:
             )
 
         if self.integrator == "rk4":
-            def integrate(state: ReducedMHDState):
-                state_hat = to_spectral_state(state)
-
-                def spectral_rhs(active_state_hat: ReducedMHDState) -> ReducedMHDState:
-                    return reduced_mhd_rhs_spectral(
-                        active_state_hat,
-                        parameters,
-                        lengths=grid.lengths,
-                        terms=self.terms,
-                        dealiasing=self.dealiasing,
-                    )
-
-                trajectory_hat = evolve_rk4(
+            def spectral_rhs(state_hat: ReducedMHDState) -> ReducedMHDState:
+                return reduced_mhd_rhs_spectral(
                     state_hat,
-                    spectral_rhs,
-                    dt=self.dt,
-                    steps=self.steps,
-                    save_every=self.save_every,
+                    parameters,
+                    lengths=grid.lengths,
+                    terms=self.terms,
+                    dealiasing=self.dealiasing,
+                    ny=self.shape[1],
                 )
-                return to_physical_trajectory(trajectory_hat)
 
+            def advance(state_hat: ReducedMHDState, steps: int):
+                state_hat = advance_rk4(state_hat, spectral_rhs, dt=self.dt, steps=steps)
+                return state_hat, to_physical_state(state_hat, ny=self.shape[1]), None
+
+            carry = to_spectral_state(initial_state)
         else:
-            preconditioner = spectral_diffusion_preconditioner(
-                parameters,
-                lengths=grid.lengths,
-                dt=self.dt,
-            )
+            solver = self.solver
+            preconditioner = None
+            if solver.preconditioner != "none":
+                preconditioner = spectral_diffusion_preconditioner(
+                    parameters,
+                    lengths=grid.lengths,
+                    dt=self.dt,
+                )
 
-            def integrate(state: ReducedMHDState):
-                return evolve_backward_euler(
+            def advance(state: ReducedMHDState, steps: int):
+                solved = evolve_backward_euler(
                     state,
                     rhs,
                     dt=self.dt,
-                    steps=self.steps,
-                    save_every=self.save_every,
+                    steps=steps,
+                    save_every=steps,
                     preconditioner=preconditioner,
+                    rtol=solver.rtol,
+                    atol=solver.atol,
+                    max_steps=solver.nonlinear_max_steps,
+                    linear_restart=solver.linear_restart,
+                    linear_max_restarts=solver.linear_max_restarts,
                 )
+                state = jax.tree.map(lambda leaf: leaf[-1], solved.trajectory.states)
+                return state, state, solved._replace(trajectory=None)
+
+            carry = initial_state
 
         if self.verbose:
-            console.print("[cyan]Compile[/cyan] JAX program")
-        compile_start = time.perf_counter()
-        executable = jax.jit(integrate).lower(initial_state).compile()
-        compile_seconds = time.perf_counter() - compile_start
-
-        if self.verbose:
-            console.print("[cyan]Run[/cyan] time integration")
-        run_start = time.perf_counter()
-        raw_result = executable(initial_state)
-        jax.block_until_ready(raw_result)
-        trajectory = raw_result if self.integrator == "rk4" else raw_result.trajectory
-        run_seconds = time.perf_counter() - run_start
+            console.print("[cyan]Compile and run[/cyan] JAX program")
+        chunks = run_chunks(
+            advance,
+            carry,
+            initial_state,
+            dt=self.dt,
+            steps=self.steps,
+            save_every=self.save_every,
+            stable_dt=self._stable_dt if self.integrator == "rk4" else None,
+            verbose=self.verbose,
+        )
+        compile_seconds, run_seconds = chunks.compile_seconds, chunks.run_seconds
+        trajectory = ReducedMHDTrajectory(times=chunks.times, states=stack_states(chunks.states))
         diagnostics = compute_reduced_mhd_diagnostics(
             trajectory,
             initial_state=initial_state,
             lengths=grid.lengths,
-            quantities=("energy", "divergence_error"),
-            mode=(0, 1),
-            fit_time_window=None,
+            quantities=tuple(
+                dict.fromkeys(("energy", "divergence_error", *self.diagnostics.quantities))
+            ),
+            mode=self.diagnostics.mode,
+            fit_time_window=self.diagnostics.fit_time_window,
+            plugin_modules=self.diagnostics.plugin_modules,
+            plugin_entry_point_groups=self.diagnostics.plugin_entry_point_groups,
         )
+        require_finite_energy(diagnostics["final_total_energy"])
         if self.integrator == "backward_euler":
+            stats = jax.tree.map(lambda *leaves: np.concatenate(leaves), *chunks.extras)
             diagnostics.update(
                 {
-                    "implicit_converged": bool(np.all(np.asarray(raw_result.converged))),
-                    "implicit_linear_converged": bool(
-                        np.all(np.asarray(raw_result.linear_converged))
-                    ),
-                    "implicit_nonlinear_iterations": int(
-                        np.sum(np.asarray(raw_result.nonlinear_iterations))
-                    ),
-                    "implicit_linear_iterations": int(
-                        np.sum(np.asarray(raw_result.linear_iterations))
-                    ),
+                    "implicit_converged": bool(np.all(stats.converged)),
+                    "implicit_linear_converged": bool(np.all(stats.linear_converged)),
+                    "implicit_nonlinear_iterations": int(np.sum(stats.nonlinear_iterations)),
+                    "implicit_linear_iterations": int(np.sum(stats.linear_iterations)),
                 }
             )
+            if not (
+                diagnostics["implicit_converged"] and diagnostics["implicit_linear_converged"]
+            ):
+                warnings.warn(
+                    "backward Euler did not converge on every step; reduce dt or change the "
+                    "solver settings.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        diagnostics.update(
+            final_time=float(trajectory.times[-1]),
+            grid_shape=list(self.shape),
+            mesh_lower=list(self.lower),
+            mesh_upper=list(self.upper),
+        )
         config = self._config(effective_device_count)
         result = SimulationResult(
             trajectory=trajectory,
@@ -502,6 +566,34 @@ class Simulation:
             )
         return result
 
+    def _diffusive_dt(self) -> float:
+        """Largest stable RK4 step for diffusion of the shortest grid wave."""
+        k_squared = sum(
+            (2.0 * math.pi * (points // 2) / (upper - lower)) ** 2
+            for points, lower, upper in zip(self.shape, self.lower, self.upper, strict=True)
+        )
+        rate = max(self.resistivity, self.viscosity) * k_squared
+        return RK4_REAL_LIMIT / rate if rate > 0.0 else math.inf
+
+    def _stable_dt(self, state: ReducedMHDState) -> jax.Array:
+        """Estimate the largest stable RK4 step for advection and Alfven waves.
+
+        Each point is treated as a uniform flow ``v`` and field ``B``, whose
+        waves have frequency ``k . (v +- B)``.
+        """
+        lengths = tuple(b - a for a, b in zip(self.lower, self.upper, strict=True))
+        kx, ky = (
+            2.0 * math.pi * (n // 3 if self.dealiasing == "two_thirds" else n // 2) / length
+            for n, length in zip(self.shape, lengths, strict=True)
+        )
+        phi_x, phi_y = gradient(stream_function(state.omega, lengths=lengths), lengths=lengths)
+        psi_x, psi_y = gradient(state.psi, lengths=lengths)
+        rate = jnp.maximum(
+            kx * jnp.abs(phi_y + psi_y) + ky * jnp.abs(phi_x + psi_x),
+            kx * jnp.abs(phi_y - psi_y) + ky * jnp.abs(phi_x - psi_x),
+        ).max()
+        return RK4_IMAGINARY_LIMIT / rate
+
     def run_ensemble(self, equilibria: Sequence[Equilibrium]) -> EnsembleResult:
         """Run independent initial conditions in parallel over devices."""
         return run_ensemble(self, equilibria)
@@ -520,18 +612,13 @@ class Simulation:
         console.print(table)
 
     def _config(self, device_count: int) -> dict[str, object]:
-        parameters = (
-            asdict(self.equilibrium) if hasattr(self.equilibrium, "__dataclass_fields__") else {}
-        )
         return {
             "model": "reduced_mhd",
             "shape": list(self.shape),
             "lower": list(self.lower),
             "upper": list(self.upper),
-            "equilibrium": {
-                "name": getattr(self.equilibrium, "name", type(self.equilibrium).__name__),
-                "parameters": parameters,
-            },
+            "equilibrium": component_record(self.equilibrium),
+            "terms": [component_record(term) for term in self.terms],
             "resistivity": self.resistivity,
             "viscosity": self.viscosity,
             "dt": self.dt,
@@ -540,6 +627,25 @@ class Simulation:
             "save_every": self.save_every,
             "integrator": self.integrator,
             "dealiasing": self.dealiasing,
+            "solver": {
+                "rtol": self.solver.rtol,
+                "atol": self.solver.atol,
+                "nonlinear_max_steps": self.solver.nonlinear_max_steps,
+                "linear_restart": self.solver.linear_restart,
+                "linear_max_restarts": self.solver.linear_max_restarts,
+                "preconditioner": self.solver.preconditioner,
+            },
+            "diagnostics": {
+                "quantities": list(self.diagnostics.quantities),
+                "mode": list(self.diagnostics.mode),
+                "fit_time_window": (
+                    list(self.diagnostics.fit_time_window)
+                    if self.diagnostics.fit_time_window is not None
+                    else None
+                ),
+                "plugin_modules": list(self.diagnostics.plugin_modules),
+                "plugin_entry_point_groups": list(self.diagnostics.plugin_entry_point_groups),
+            },
             "device_count": device_count,
             "platform": jax.default_backend(),
             "x64": bool(jax.config.x64_enabled),
