@@ -198,8 +198,7 @@ rates, or plasmoid chains.
 
 The stable cosine-current-sheet spectrum above is intentionally conservative:
 it protects the code from spurious positive growth but does not demonstrate
-tearing. MHX now adds a small-grid instability gate using a periodic
-double-Harris sheet,
+tearing. This gate uses an unstable periodic double-Harris sheet,
 
 $$
 B_y(x)=A\left[\tanh\left(\frac{x-L_x/4}{a}\right)
@@ -222,13 +221,18 @@ $$
 A(t)=\frac{\|q_p(t)-q_b(t)\|_2}{\epsilon}
 $$
 
-must grow by more than a factor of two and its fitted rate must remain within a
-documented tolerance of the frozen-base eigenvalue. This is the first MHX
-validation artifact that shows a physically unstable current sheet growing in
-the nonlinear solver. It is still **not** a Rutherford-island or plasmoid-chain
-production claim: the grid is deliberately tiny, the base sheet is periodic,
-and publication claims still require duration, resolution, time-step, seed, and
-aspect-ratio sweeps. The literature anchors are the classical tearing-mode
+must grow by more than a factor of two, and its fitted rate must equal the
+eigenvalue to 0.1 %. Two conditions make this a test of tearing:
+
+- A steady source, $-F(q_0)$, holds the sheet. Without it, resistive diffusion
+  widens the sheet and lowers its growth rate during the run.
+- The eigenvalue must change by less than 5 % when the number of points across
+  the sheet is doubled. The default grid of 32 points gives
+  $\gamma=0.0918$; the converged rate is $0.0910$. A grid of 8 points gives
+  $0.32$ and fails.
+
+The run stops in the linear phase, so it is **not** a Rutherford-island or
+plasmoid-chain result. The literature anchors are the classical tearing-mode
 instability of Furth--Killeen--Rosenbluth
 ([Physics of Fluids 6, 459, 1963](https://cir.nii.ac.jp/crid/1363107370207531008))
 and the high-Lundquist-number plasmoid-chain scalings of
