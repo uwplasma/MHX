@@ -424,7 +424,11 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         "fit_sample_count": float(fit_times.shape[0]),
         "initial_mode_amplitude": float(amplitudes[0]),
         "final_mode_amplitude": float(amplitudes[-1]),
-        "gamma_fit": float(fit_exponential_growth(fit_times, fit_amplitudes)),
+        "gamma_fit": (
+            float(fit_exponential_growth(fit_times, fit_amplitudes))
+            if fit_times.shape[0] > 1
+            else None
+        ),
     }
 
 
