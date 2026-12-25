@@ -325,7 +325,9 @@ def run_mhd3d(simulation) -> MHD3DResult:
             mhd3d.divergence_linf(final_state.v_hat, k)
         ),
     }
-    require_finite_energy(diagnostics["final_total_energy"])
+    require_finite_energy(diagnostics["final_total_energy"], chunks.dt_warning)
+    if chunks.dt_warning:
+        diagnostics["time_step_warning"] = chunks.dt_warning
     config = {
         "equations": "mhd3d",
         "shape": list(shape),
