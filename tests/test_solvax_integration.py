@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 import solvax
 
 from mhx.benchmarks import run_linear_tearing_smoke
 from mhx.config import MeshConfig, NumericsConfig, PhysicsConfig, RunConfig, TimeConfig
+from mhx.equations.reduced_mhd import reduced_mhd_rhs
+from mhx.grids import CartesianGrid
 from mhx.numerics import (
     MatrixFreeOperator,
     as_solvax_operator,
     complex_linear_extension,
     spectral_diffusion_preconditioner,
 )
+from mhx.physics import OrszagTangEquilibrium
 from mhx.state import ReducedMHDParams, ReducedMHDState
 from mhx.time_integrators import backward_euler_step, evolve_backward_euler, evolve_rk4
 
@@ -108,6 +112,85 @@ def test_backward_euler_matches_linear_decay_and_saves_tail() -> None:
     assert jnp.allclose(trajectory.trajectory.times, jnp.asarray([1.2, 1.3]))
     assert bool(jnp.all(trajectory.converged))
     assert bool(jnp.all(trajectory.linear_converged))
+
+
+@pytest.mark.parametrize("use_preconditioner", [False, True])
+def test_backward_euler_gradient_matches_differences(use_preconditioner) -> None:
+    """Reverse and forward mode agree with central differences through five steps."""
+    grid = CartesianGrid(shape=(12, 12), lower=(0.0, 0.0), upper=(2.0 * jnp.pi, 2.0 * jnp.pi))
+    state0 = OrszagTangEquilibrium().initial_state(grid)
+    dt = 2.0e-2
+
+    def run(resistivity: jax.Array):
+        params = ReducedMHDParams(resistivity=resistivity, viscosity=1.0e-2)
+        return evolve_backward_euler(
+            state0,
+            lambda state: reduced_mhd_rhs(
+                state, params, lengths=grid.lengths, dealiasing="two_thirds"
+            ),
+            dt=dt,
+            steps=5,
+            save_every=1,
+            preconditioner=(
+                spectral_diffusion_preconditioner(params, lengths=grid.lengths, dt=dt)
+                if use_preconditioner
+                else None
+            ),
+            rtol=1.0e-12,
+            atol=1.0e-13,
+        )
+
+    def final_flux(resistivity: jax.Array) -> jax.Array:
+        return jnp.sum(run(resistivity).trajectory.states.psi[-1] ** 2)
+
+    value, step = 1.0e-2, 1.0e-4
+    for point in (value - step, value, value + step):
+        result = run(point)
+        assert bool(jnp.all(result.converged)) and bool(jnp.all(result.linear_converged))
+    difference = (final_flux(value + step) - final_flux(value - step)) / (2.0 * step)
+    gradient = float(jax.jit(jax.grad(final_flux))(value))
+    assert np.isfinite(gradient)
+    assert gradient == pytest.approx(float(difference), rel=1.0e-6)
+    assert float(jax.jvp(final_flux, (value,), (1.0,))[1]) == pytest.approx(
+        float(difference), rel=1.0e-6
+    )
+
+
+def test_backward_euler_gradient_of_the_initial_state_is_the_decay_factor() -> None:
+    """For ``y' = -λ y`` the final state is ``(1 + dt λ)^(-steps)`` times the first."""
+    decay = jnp.asarray([0.5, 3.0])
+
+    def final_sum(initial: jax.Array) -> jax.Array:
+        result = evolve_backward_euler(
+            ReducedMHDState(psi=initial, omega=jnp.zeros_like(initial)),
+            lambda state: ReducedMHDState(psi=-decay * state.psi, omega=-state.omega),
+            dt=0.1,
+            steps=4,
+            save_every=4,
+            rtol=1.0e-12,
+            atol=1.0e-13,
+        )
+        return jnp.sum(result.trajectory.states.psi[-1])
+
+    gradient = np.asarray(jax.grad(final_sum)(jnp.asarray([1.0, 2.0])))
+    assert gradient == pytest.approx((1.0 + 0.1 * np.asarray(decay)) ** -4, rel=1.0e-9)
+
+
+def test_unconverged_backward_euler_step_has_a_value_but_no_derivative() -> None:
+    def step(rate: jax.Array, max_steps: int):
+        return backward_euler_step(
+            jnp.ones(2), lambda y: -rate * y**3, 1.0, max_steps=max_steps, rtol=1.0e-12
+        )
+
+    assert not bool(step(1.0, 1).converged)
+    assert bool(jnp.all(jnp.isfinite(step(1.0, 1).x)))
+    assert bool(step(1.0, 20).converged)
+    for max_steps, finite in ((1, False), (20, True)):
+        def total(rate: jax.Array, limit: int = max_steps) -> jax.Array:
+            return jnp.sum(step(rate, limit).x)
+
+        assert bool(jnp.isfinite(jax.grad(total)(1.0))) is finite
+        assert bool(jnp.isfinite(jax.jvp(total, (1.0,), (1.0,))[1])) is finite
 
 
 def test_fixed_and_implicit_integrator_validation() -> None:
