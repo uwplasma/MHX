@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import mhx
+from mhx.equations import mhd3d
+from mhx.simulation3d import resolved_initial_fields
 
 
 def make_simulation(**overrides):
@@ -74,3 +78,52 @@ def test_mhd3d_raises_on_non_finite_fields(integrator) -> None:
         pytest.raises(FloatingPointError, match="non-finite fields at step"),
     ):
         make_simulation(integrator=integrator, dt=1.0, t_end=40.0, save_every=5).run()
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_initial_fields_are_cut_at_the_dealiasing_mask(equations) -> None:
+    result = make_simulation(
+        equations=equations,
+        equilibrium=mhx.ABCFlowEquilibrium(seed_amplitude=1.0),
+        viscosity=0.0,
+        resistivity=0.0,
+    ).run()
+    outside = ~np.asarray(mhd3d.two_thirds_mask_rfft(result.shape))
+
+    assert np.max(np.abs(np.asarray(result.trajectory.states.b_hat[0]) * outside)) == 0.0
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_taylor_green_refuses_a_box_where_it_has_divergence(equations) -> None:
+    long_box = dict(equations=equations, lower=(0.0,) * 3, upper=(2.0 * np.pi,) * 2 + (9.0,))
+    with pytest.raises(ValueError, match="equal xyz sides"):
+        make_simulation(equilibrium=mhx.TaylorGreenEquilibrium(), **long_box).run()
+    tiny_unequal = dict(equations=equations, lower=(0.0,) * 3, upper=(1.0e-9, 2.0e-9, 1.0e-9))
+    with pytest.raises(ValueError, match="equal xyz sides"):
+        make_simulation(equilibrium=mhx.TaylorGreenEquilibrium(), **tiny_unequal).run()
+    make_simulation(equilibrium=mhx.TaylorGreenAlternativeEquilibrium(), **long_box).run()
+
+
+def test_taylor_green_traced_box_propagates_nan_when_sides_differ() -> None:
+    shape = (8, 8, 8)
+    mask = mhd3d.two_thirds_mask_rfft(shape)
+
+    @jax.jit
+    def init_fields(lx, ly, lz):
+        lengths = (lx, ly, lz)
+        sim = make_simulation(
+            shape=shape,
+            equilibrium=mhx.TaylorGreenEquilibrium(),
+            lower=(0.0, 0.0, 0.0),
+            upper=lengths,
+        )
+        k = mhd3d.wavevectors(shape, lengths)
+        return resolved_initial_fields(sim, k, mask)
+
+    v_ok, b_ok = init_fields(jnp.array(1.0e-9), jnp.array(1.0e-9), jnp.array(1.0e-9))
+    assert jnp.all(jnp.isfinite(v_ok))
+    assert jnp.all(jnp.isfinite(b_ok))
+
+    v_bad, b_bad = init_fields(jnp.array(1.0e-9), jnp.array(2.0e-9), jnp.array(1.0e-9))
+    assert jnp.all(jnp.isnan(v_bad))
+    assert jnp.all(jnp.isnan(b_bad))

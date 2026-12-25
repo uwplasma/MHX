@@ -18,6 +18,7 @@ from mhx.equations.compressible import (
     compressible_nonlinear,
 )
 from mhx.run_loop import run_chunks, stack_states
+from mhx.simulation3d import resolved_initial_fields
 from mhx.state.mhd3d import MHD3DTrajectory
 from mhx.time_integrators.low_storage import evolve_if_rk3
 
@@ -206,11 +207,6 @@ def run_compressible(simulation) -> CompressibleResult:
         for lower, upper in zip(simulation.lower, simulation.upper, strict=True)
     )
     equilibrium = simulation.equilibrium
-    if not hasattr(equilibrium, "initial_fields"):
-        raise TypeError(
-            "equations='compressible' needs a 3D equilibrium with "
-            "initial_fields, for example mhx.OrszagTang3DEquilibrium()"
-        )
 
     params = CompressibleParams(
         sound_speed=simulation.sound_speed,
@@ -222,12 +218,12 @@ def run_compressible(simulation) -> CompressibleResult:
     k = mhd3d.wavevectors(shape, lengths)
     mask = mhd3d.two_thirds_mask_rfft(shape)
 
-    velocity, magnetic = equilibrium.initial_fields(shape)
+    u_hat, b_hat = resolved_initial_fields(simulation, k, mask)
     spectral = mhd3d.spectral_shape(shape)
     state0 = CompressibleState(
         lnrho_hat=jnp.zeros(spectral, dtype=complex),
-        u_hat=mhd3d.project(mhd3d.to_spectral(velocity), k),
-        b_hat=mhd3d.project(mhd3d.to_spectral(magnetic), k),
+        u_hat=u_hat,
+        b_hat=b_hat,
     )
     zero_decay = CompressibleState(
         lnrho_hat=jnp.zeros(spectral),

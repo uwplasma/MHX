@@ -361,6 +361,27 @@ class Simulation:
         step_count = self.t_end / self.dt
         if not math.isclose(step_count, round(step_count), rel_tol=1.0e-10, abs_tol=1.0e-10):
             raise ValueError("t_end must be an integer multiple of dt")
+        self._reject_unused_settings()
+
+    def _reject_unused_settings(self) -> None:
+        """Refuse settings that the chosen model would silently ignore."""
+        requested = {
+            "integrator='etdrk4'": self.integrator == "etdrk4",
+            "dissipation_order": self.dissipation_order != 1,
+            "forcing": self.forcing is not None,
+            "terms": bool(self.terms),
+            "dealiasing='none'": self.dealiasing == "none",
+        }
+        unused = {
+            "reduced_mhd": ("dissipation_order", "forcing"),
+            "mhd3d": ("terms", "dealiasing='none'"),
+            "compressible": tuple(requested),
+        }[self.equations]
+        ignored = [name for name in unused if requested[name]]
+        if ignored:
+            raise ValueError(
+                f"equations={self.equations!r} does not support {', '.join(ignored)}"
+            )
 
     @property
     def steps(self) -> int:
