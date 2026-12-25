@@ -33,6 +33,7 @@ from mhx.benchmarks import (
     write_periodic_double_harris_promotion_report,
     write_periodic_double_harris_seeded_long_run_validation,
 )
+from mhx.benchmarks.current_sheet import _fine_mode_overlap
 from mhx.cli.main import app
 
 
@@ -117,16 +118,40 @@ def test_periodic_current_sheet_nonlinear_bridge_is_second_order() -> None:
 
 
 def test_periodic_double_harris_nonlinear_growth_gate() -> None:
-    result = run_periodic_double_harris_nonlinear_growth_validation(shape=(8, 8))
+    result = run_periodic_double_harris_nonlinear_growth_validation()
     assert result.diagnostics["schema"] == PERIODIC_DOUBLE_HARRIS_NONLINEAR_GROWTH_SCHEMA
     assert result.validation["passed"] is True
     assert all(result.validation["checks"].values())
     assert result.selected_eigenvalue.real > 0.0
     assert result.fitted_growth_rate > 0.0
     assert result.growth_factor > 2.0
-    assert result.relative_growth_error < 0.15
+    assert result.relative_growth_error < 1.0e-3
+    # Converged rate of this sheet: 128 and 256 points across give 0.091041.
+    assert result.selected_eigenvalue.real == pytest.approx(0.091041, rel=0.01)
     assert result.time.shape == result.perturbation_norm.shape
     assert result.perturbation_norm[-1] > result.perturbation_norm[0]
+
+
+def test_periodic_double_harris_nonlinear_growth_rejects_a_coarse_grid() -> None:
+    """On 8 points across, the rate is 0.32 instead of 0.091."""
+    result = run_periodic_double_harris_nonlinear_growth_validation(shape=(8, 6))
+    assert result.selected_eigenvalue.real > 0.3
+    failed = [name for name, ok in result.validation["checks"].items() if not ok]
+    assert failed == ["linear_growth_rate_is_grid_converged"]
+    assert result.validation["passed"] is False
+
+
+def test_fine_mode_overlap_separates_modes() -> None:
+    x, y = np.meshgrid(np.arange(16) * np.pi / 8, np.arange(6) * np.pi / 3, indexing="ij")
+    fine = np.stack([np.stack([np.cos(x) * f(y)] * 2) for f in (np.cos, np.sin)], axis=-1)
+    fine = fine.reshape(-1, 2)
+
+    def mode(profile: np.ndarray) -> np.ndarray:
+        shifted = profile.reshape(8, 2, 6).mean(axis=1)
+        return np.stack([shifted, shifted]).ravel()
+
+    assert _fine_mode_overlap(mode(np.cos(x) * np.cos(y + 0.7)), fine, (8, 6)) > 0.999
+    assert _fine_mode_overlap(mode(np.sin(x) * np.cos(y + 0.7)), fine, (8, 6)) < 1.0e-6
 
 
 def test_periodic_double_harris_nonlinear_growth_rejects_invalid_inputs() -> None:
@@ -158,6 +183,8 @@ def test_periodic_double_harris_nonlinear_growth_rejects_invalid_inputs() -> Non
         )
     with pytest.raises(ValueError, match="max_relative_growth_error"):
         run_periodic_double_harris_nonlinear_growth_validation(max_relative_growth_error=0.0)
+    with pytest.raises(ValueError, match="max_relative_grid_error"):
+        run_periodic_double_harris_nonlinear_growth_validation(max_relative_grid_error=0.0)
     with pytest.raises(ValueError, match="max_selected_residual_norm"):
         run_periodic_double_harris_nonlinear_growth_validation(
             max_selected_residual_norm=0.0
@@ -614,10 +641,7 @@ def test_write_periodic_current_sheet_eigenvalue_artifacts_and_cli(tmp_path) -> 
 
 @pytest.mark.slow
 def test_write_periodic_double_harris_nonlinear_growth_artifacts_and_cli(tmp_path) -> None:
-    manifest_path, validation = write_periodic_double_harris_nonlinear_growth_validation(
-        tmp_path,
-        shape=(8, 8),
-    )
+    manifest_path, validation = write_periodic_double_harris_nonlinear_growth_validation(tmp_path)
     assert manifest_path == tmp_path / "manifest.json"
     assert validation["passed"] is True
     diagnostics = json.loads((tmp_path / "diagnostics.json").read_text())
@@ -626,7 +650,7 @@ def test_write_periodic_double_harris_nonlinear_growth_artifacts_and_cli(tmp_pat
     assert history["schema"] == PERIODIC_DOUBLE_HARRIS_NONLINEAR_GROWTH_SCHEMA
     assert history["time"].shape == history["perturbation_norm"].shape
     assert history["growth_factor"] > 2.0
-    assert history["base_initial_psi"].shape == (8, 8)
+    assert history["base_initial_psi"].shape == (32, 6)
     assert (
         tmp_path / "figures" / "periodic_double_harris_nonlinear_growth.png"
     ).stat().st_size > 0
@@ -640,9 +664,9 @@ def test_write_periodic_double_harris_nonlinear_growth_artifacts_and_cli(tmp_pat
             "--outdir",
             str(outdir),
             "--nx",
-            "8",
+            "32",
             "--ny",
-            "8",
+            "6",
         ],
     )
     assert cli_result.exit_code == 0, cli_result.stdout
