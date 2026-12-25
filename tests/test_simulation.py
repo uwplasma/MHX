@@ -4,15 +4,20 @@ import json
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import mhx
 import mhx.parallel as parallel_module
+from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral, to_spectral_state
 from mhx.io import read_reduced_mhd_trajectory_npz
+from mhx.state import ReducedMHDParams, ReducedMHDState
+from mhx.time_integrators import advance_rk4
 
 ROOT = Path(__file__).parents[1]
 
@@ -282,6 +287,107 @@ assert result.trajectory.states.psi.shape == (4, 2, 9, 8)
     )
 
     assert completed.returncode == 0, completed.stderr
+
+
+def test_run_prints_progress_and_raises_on_non_finite_fields(capsys) -> None:
+    mhx.Simulation(shape=(16, 16), dt=0.01, t_end=0.03, save_every=2).run()
+    assert "step 3/3" in capsys.readouterr().out
+
+    unstable = mhx.Simulation(shape=(64, 64), dt=0.2, t_end=8.0, save_every=10, verbose=False)
+    with (
+        pytest.warns(RuntimeWarning, match="estimated stability limit"),
+        pytest.raises(FloatingPointError, match="non-finite fields at step.*Set dt to"),
+    ):
+        unstable.run()
+    with (
+        pytest.warns(RuntimeWarning, match="estimated stability limit"),
+        pytest.raises(FloatingPointError, match="final energy is.*Set dt to"),
+    ):
+        mhx.Simulation(shape=(64, 64), dt=0.2, t_end=4.0, save_every=10, verbose=False).run()
+
+
+# At t = 4 the fields are finite and only the energy overflows; at t = 8 they are not.
+@pytest.mark.parametrize("t_end", [4.0, 8.0])
+def test_ensemble_keeps_finite_cases_next_to_a_failed_one(t_end) -> None:
+    simulation = mhx.Simulation(shape=(64, 64), dt=0.2, t_end=t_end, save_every=10, verbose=False)
+    good = mhx.ZeroEquilibrium()
+    with (
+        pytest.warns(RuntimeWarning, match="estimated stability limit"),
+        pytest.warns(RuntimeWarning, match=r"non-finite fields or energy in cases \[1\]"),
+    ):
+        result = simulation.run_ensemble((good, simulation.equilibrium, good))
+    assert result.finite.tolist() == [True, False, True]
+    psi = np.asarray(result.trajectory.states.psi)
+    assert np.isfinite(psi[[0, 2]]).all()
+    assert np.isfinite(psi[1]).all() == (t_end == 4.0)
+
+
+def test_diffusive_limit_is_the_rk4_stability_boundary() -> None:
+    # The grid's shortest wave decays below the limit and grows above it.
+    settings = {"shape": (8, 8), "resistivity": 0.1, "viscosity": 0.1, "verbose": False}
+    limit = mhx.Simulation(**settings, dt=0.1, t_end=0.1)._diffusive_dt()
+    checkerboard = jnp.cos(jnp.pi * (jnp.arange(8)[:, None] + jnp.arange(8)[None, :]))
+    state = to_spectral_state(ReducedMHDState(psi=checkerboard, omega=0.0 * checkerboard))
+    params = ReducedMHDParams(resistivity=0.1, viscosity=0.1)
+
+    def growth(dt: float) -> float:
+        def rhs(value):
+            return reduced_mhd_rhs_spectral(value, params, lengths=(2.0 * jnp.pi,) * 2, ny=8)
+
+        final = advance_rk4(state, rhs, dt=dt, steps=200)
+        return float(jnp.abs(final.psi).max() / jnp.abs(state.psi).max())
+
+    assert growth(0.99 * limit) < 1.0 < growth(1.01 * limit)
+
+
+@pytest.mark.parametrize("ensemble", [False, True])
+def test_unstable_step_runs_with_a_warning_and_a_stable_step_is_silent(
+    ensemble, tmp_path, capsys
+) -> None:
+    def run(factor: float, **settings):
+        simulation = mhx.Simulation(
+            shape=(8, 8), dt=factor * limit, t_end=3 * factor * limit, save_every=2,
+            resistivity=0.5, viscosity=0.5, **settings,
+        )
+        if ensemble:
+            result = simulation.run_ensemble((simulation.equilibrium,))
+            path = result.save(tmp_path) / "case_000.npz"
+        else:
+            result = simulation.run()
+            path = result.save(tmp_path / "run.npz")
+        assert np.isfinite(np.asarray(result.trajectory.states.psi)).all()
+        assert result.trajectory.times[-1] == pytest.approx(3 * factor * limit)
+        with np.load(path) as saved:
+            return capsys.readouterr().out, "".join(str(saved[name]) for name in saved.files)
+
+    limit = mhx.Simulation(shape=(8, 8), resistivity=0.5, viscosity=0.5)._diffusive_dt()
+    with pytest.warns(RuntimeWarning, match="UNSTABLE TIME STEP") as caught:
+        printed, saved = run(1.01)
+    text = str(caught[0].message)
+    assert len(caught) == 1
+    assert f"dt = {1.01 * limit:g}" in text
+    assert f"limit {limit:.3g}" in text
+    assert f"Set dt to {0.99 * limit:.3g} or less" in text
+    assert printed.count(text) == 2
+    assert text in saved
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        outputs = [run(0.99)]
+        if not ensemble:
+            outputs.append(run(1.01, integrator="backward_euler"))
+    for printed, saved in outputs:
+        assert "UNSTABLE" not in printed
+        assert "time_step_warning" not in saved
+
+
+def test_wave_limit_of_a_uniform_field() -> None:
+    # psi = cos(y) has |B| <= 1 along x, so the fastest wave has rate n // 3.
+    simulation = mhx.Simulation(shape=(32, 32))
+    y = 2.0 * jnp.pi * jnp.arange(32) / 32
+    psi = jnp.broadcast_to(jnp.cos(y), (32, 32))
+    state = ReducedMHDState(psi=psi, omega=jnp.zeros_like(psi))
+    assert float(simulation._stable_dt(state)) == pytest.approx(8.0**0.5 / 10.0)
 
 
 def test_simulation_result_arrays_are_finite() -> None:
