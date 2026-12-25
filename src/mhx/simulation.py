@@ -282,11 +282,6 @@ class Simulation:
         if self.integrator not in ("rk4", "backward_euler"):
             raise ValueError("integrator must be 'rk4' or 'backward_euler'")
         self._validate_time_settings()
-        if self.integrator == "rk4" and self.dt > self._diffusive_dt():
-            raise ValueError(
-                f"dt = {self.dt:g} is above the RK4 stability limit "
-                f"{self._diffusive_dt():.3g} of the diffusion terms on this grid"
-            )
 
     @classmethod
     def from_config(cls, config: RunConfig, *, verbose: bool = True) -> Simulation:
@@ -500,7 +495,9 @@ class Simulation:
             mode=(0, 1),
             fit_time_window=None,
         )
-        require_finite_energy(diagnostics["final_total_energy"])
+        require_finite_energy(diagnostics["final_total_energy"], chunks.dt_warning)
+        if chunks.dt_warning:
+            diagnostics["time_step_warning"] = chunks.dt_warning
         if self.integrator == "backward_euler":
             stats = jax.tree.map(lambda *leaves: np.concatenate(leaves), *chunks.extras)
             diagnostics.update(
@@ -540,7 +537,7 @@ class Simulation:
         return RK4_REAL_LIMIT / rate if rate > 0.0 else math.inf
 
     def _stable_dt(self, state: ReducedMHDState) -> jax.Array:
-        """Estimate the largest stable RK4 step for advection and Alfven waves.
+        """Estimate the largest stable RK4 step for waves and diffusion.
 
         Each point is treated as a uniform flow ``v`` and field ``B``, whose
         waves have frequency ``k . (v +- B)``.
@@ -556,7 +553,7 @@ class Simulation:
             kx * jnp.abs(phi_y + psi_y) + ky * jnp.abs(phi_x + psi_x),
             kx * jnp.abs(phi_y - psi_y) + ky * jnp.abs(phi_x - psi_x),
         ).max()
-        return RK4_IMAGINARY_LIMIT / rate
+        return jnp.minimum(RK4_IMAGINARY_LIMIT / rate, self._diffusive_dt())
 
     def run_ensemble(self, equilibria: Sequence[Equilibrium]) -> EnsembleResult:
         """Run independent initial conditions in parallel over devices."""

@@ -16,13 +16,17 @@ from rich.console import Console
 
 
 class ChunkedRun(NamedTuple):
-    """Saved times and per-chunk outputs of :func:`run_chunks`."""
+    """Saved times and per-chunk outputs of :func:`run_chunks`.
+
+    ``dt_warning`` is the text of the time-step warning, or None.
+    """
 
     times: Array
     states: list[Any]
     extras: list[Any]
     compile_seconds: float
     run_seconds: float
+    dt_warning: str | None
 
 
 def run_chunks(
@@ -48,7 +52,7 @@ def run_chunks(
         steps: Number of steps.
         save_every: Steps per chunk. The last chunk may be shorter.
         stable_dt: Estimated largest stable step for a saved state. A larger
-            ``dt`` gives one warning.
+            ``dt`` gives one warning, and the run continues.
         stop: Raise when a saved state is not finite.
         verbose: Print about 20 progress lines from process 0.
 
@@ -80,23 +84,24 @@ def run_chunks(
 
     report_every = max(1, len(counts) // 20)
     verbose = verbose and jax.process_index() == 0
-    states, extras, step, warned = [], [], 0, False
+    states, extras, step, dt_warning = [], [], 0, None
     start = time.perf_counter()
     for index, count in enumerate(counts):
-        if dt > limit and not warned:
-            warnings.warn(
-                f"dt = {dt:g} is above the estimated stability limit {limit:.3g} at "
-                f"t = {step * dt:.6g}; the run may blow up.",
-                RuntimeWarning,
-                stacklevel=3,
+        if dt > limit and dt_warning is None:
+            dt_warning = (
+                f"UNSTABLE TIME STEP: dt = {dt:g} is above the estimated stability limit "
+                f"{limit:.3g} at t = {step * dt:.6g}. The run can blow up, and finite results "
+                f"can be wrong. Set dt to {0.99 * limit:.3g} or less."
             )
-            warned = True
+            warnings.warn(dt_warning, RuntimeWarning, stacklevel=3)
+            if verbose:
+                Console().print(dt_warning, style="bold red", soft_wrap=True)
         carry, state, extra, finite, limit = executables[count](carry)
         step, limit = step + count, float(limit)
         if stop and not bool(finite):
             raise FloatingPointError(
                 f"non-finite fields at step {step} (t = {step * dt:.6g}); the last finite "
-                f"state is at t = {(step - count) * dt:.6g}. Reduce dt."
+                f"state is at t = {(step - count) * dt:.6g}. {dt_warning or 'Reduce dt.'}"
             )
         states.append(state)
         extras.append(extra)
@@ -105,12 +110,15 @@ def run_chunks(
                 f"step {step}/{steps}  t = {step * dt:.6g}  "
                 f"{time.perf_counter() - start:.2f} s"
             )
+    if verbose and dt_warning:
+        Console().print(dt_warning, style="bold red", soft_wrap=True)
     return ChunkedRun(
         times=dt * jnp.asarray(np.cumsum(counts)),
         states=states,
         extras=extras,
         compile_seconds=compile_seconds,
         run_seconds=time.perf_counter() - start,
+        dt_warning=dt_warning,
     )
 
 
@@ -119,7 +127,8 @@ def stack_states(states: list[Any], axis: int = 0) -> Any:
     return jax.tree.map(lambda *leaves: jnp.stack(leaves, axis=axis), *states)
 
 
-def require_finite_energy(energy: Any) -> None:
+def require_finite_energy(energy: Any, dt_warning: str | None) -> None:
     """Raise when finite fields have grown so large that their energy overflows."""
     if not math.isfinite(float(energy)):
-        raise FloatingPointError(f"the final energy is {float(energy)}. Reduce dt.")
+        advice = dt_warning or "Reduce dt."
+        raise FloatingPointError(f"the final energy is {float(energy)}. {advice}")

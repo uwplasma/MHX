@@ -266,6 +266,7 @@ def run_ensemble(
             **simulation._config(device_count),
             "ensemble_size": len(cases),
             "parallel_axis": "case",
+            **({"time_step_warning": chunks.dt_warning} if chunks.dt_warning else {}),
         },
         compile_seconds=chunks.compile_seconds,
         run_seconds=chunks.run_seconds,
