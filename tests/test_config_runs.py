@@ -396,8 +396,30 @@ def test_cli_reports_a_run_that_stops_on_nonfinite_values(tmp_path: Path) -> Non
     result = CliRunner().invoke(app, ["run", str(path)])
     assert result.exit_code == 1
     error = json.loads((tmp_path / "bad" / "diagnostics.json").read_text())["error"]
-    assert "Reduce dt" in error
+    assert "UNSTABLE TIME STEP" in error
     assert error in result.output
+
+
+@pytest.mark.parametrize("resistivity", [0.05, 5.0])
+def test_cli_runs_an_unstable_step_and_says_so(tmp_path: Path, resistivity: float) -> None:
+    # On 8 x 8 points the diffusion limit is 0.087 / resistivity.
+    config = _small(load_config(EXAMPLES / "double_harris.toml"), tmp_path / "run")
+    config = replace(
+        config,
+        mesh=replace(config.mesh, shape=(8, 8)),
+        time=replace(config.time, t0=0.0, t1=0.06, dt=0.02, save_every=1),
+        physics=replace(config.physics, resistivity=resistivity),
+    )
+    path = tmp_path / "run.toml"
+    path.write_text(config.to_toml(), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(path)])
+    assert result.exit_code == 0, result.output
+    saved = json.loads((tmp_path / "run" / "diagnostics.json").read_text())
+    unstable = resistivity == 5.0
+    assert ("time_step_warning" in saved) == unstable
+    assert ("UNSTABLE TIME STEP: dt = 0.02" in result.output) == unstable
+    if unstable:
+        assert saved["time_step_warning"] in result.output
 
 
 def test_cli_exits_with_an_error_when_only_a_diagnostic_is_nonfinite(tmp_path: Path) -> None:
