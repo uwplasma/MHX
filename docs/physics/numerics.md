@@ -107,13 +107,19 @@ Two limits constrain $\Delta t$:
 1. **Waves.** At a point with flow $v$ and field $B_\perp$, waves have
    frequency $k\cdot(v\pm B_\perp)$. RK4 is stable for
    $\Delta t\,\max|k\cdot(v\pm B_\perp)| < 2\sqrt2$, with $k$ up to the
-   dealiasing cutoff. The fields vary in space, so this is an estimate: a run
-   above it warns.
+   dealiasing cutoff. The fields vary in space, so this is an estimate.
 2. **Diffusion.** RK4 needs $\Delta t\,\max(\eta,\nu)\,k_{\max}^2 < 2.785$,
    where $k_{\max}$ is the shortest wave of the grid, since the filter does not
-   act on diffusion. This limit is exact, and MHX rejects a larger step. The
+   act on diffusion. This limit is exact. The
    `hyper_resistivity` term scales as $\Delta x^4/\eta_4$, limits the step
    first when active, and is not checked.
+
+A 2D RK4 run above either limit, or a 3D `mhd3d` run above the wave limit,
+continues with the given step and says that it is unstable: it gives a
+`RuntimeWarning`, prints the same text at the start and end of a verbose run,
+and saves it as `time_step_warning` with the diagnostics, or with the
+configuration of an ensemble. The text names the step, the limit and the step
+to set. Finite results of such a run can still be wrong.
 
 `Simulation.run` checks each saved state and raises `FloatingPointError` when
 the fields stop being finite.
