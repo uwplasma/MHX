@@ -119,8 +119,9 @@ Two limits constrain $\Delta t$:
 the fields stop being finite.
 
 The default `dt=2.0e-2` at $64^2$ resolution satisfies both limits with
-margin for the default equilibrium. Halve the step when you double the
-resolution, and rerun with a smaller step when energy behaves suspiciously.
+margin for the default equilibrium. When you double the
+resolution, halve the step for waves and divide it by four for diffusion. Rerun
+with a smaller step when energy behaves suspiciously.
 The [nonlinear gates](../validation/nonlinear.md) document the checked
 step and resolution combinations.
 
