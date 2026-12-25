@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -15,9 +15,9 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
-from mhx.config import RunConfig
+from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
-from mhx.ensemble import EnsembleResult, run_ensemble
+from mhx.ensemble import EnsembleResult, component_record, run_ensemble
 from mhx.equations.reduced_mhd import (
     current_density,
     reduced_mhd_rhs,
@@ -226,6 +226,9 @@ class Simulation:
         device_count: Number of JAX devices. Leave unset for one device.
         verbose: Print configuration and timing information.
         terms: Extra MHX physics terms applied to the right-hand side.
+        solver: Tolerances, iteration limits and preconditioner of the
+            ``"backward_euler"`` integrator. Its other entries are not read.
+        diagnostics: Diagnostics of a 2D run, besides energy and divergence.
     """
 
     shape: tuple[int, int] = (64, 64)
@@ -254,6 +257,8 @@ class Simulation:
     forcing: object | None = None
     sound_speed: float = 1.0
     bulk_viscosity: float = 0.0
+    solver: NumericsConfig = NumericsConfig()
+    diagnostics: DiagnosticsConfig = DiagnosticsConfig(quantities=("energy", "divergence_error"))
 
     def __post_init__(self) -> None:
         """Reject invalid settings before JAX starts a compilation."""
@@ -315,6 +320,8 @@ class Simulation:
                 f"equilibrium {physics.equilibrium!r} does not provide {builder}() "
                 f"required by physics.model {physics.model!r}"
             )
+        if physics.model != "reduced_mhd" and config.diagnostics != DiagnosticsConfig():
+            raise ValueError(f"physics.model {physics.model!r} does not use [diagnostics]")
         terms = build_physics_terms(
             physics.rhs_terms,
             physics.term_parameters,
@@ -341,6 +348,8 @@ class Simulation:
             dissipation_order=physics.dissipation_order,
             sound_speed=physics.sound_speed,
             bulk_viscosity=physics.bulk_viscosity,
+            solver=config.numerics,
+            diagnostics=config.diagnostics,
         )
 
     def _validate_time_settings(self) -> None:
@@ -453,11 +462,14 @@ class Simulation:
 
             carry = to_spectral_state(initial_state)
         else:
-            preconditioner = spectral_diffusion_preconditioner(
-                parameters,
-                lengths=grid.lengths,
-                dt=self.dt,
-            )
+            solver = self.solver
+            preconditioner = None
+            if solver.preconditioner != "none":
+                preconditioner = spectral_diffusion_preconditioner(
+                    parameters,
+                    lengths=grid.lengths,
+                    dt=self.dt,
+                )
 
             def advance(state: ReducedMHDState, steps: int):
                 solved = evolve_backward_euler(
@@ -467,6 +479,11 @@ class Simulation:
                     steps=steps,
                     save_every=steps,
                     preconditioner=preconditioner,
+                    rtol=solver.rtol,
+                    atol=solver.atol,
+                    max_steps=solver.nonlinear_max_steps,
+                    linear_restart=solver.linear_restart,
+                    linear_max_restarts=solver.linear_max_restarts,
                 )
                 state = jax.tree.map(lambda leaf: leaf[-1], solved.trajectory.states)
                 return state, state, solved._replace(trajectory=None)
@@ -491,9 +508,13 @@ class Simulation:
             trajectory,
             initial_state=initial_state,
             lengths=grid.lengths,
-            quantities=("energy", "divergence_error"),
-            mode=(0, 1),
-            fit_time_window=None,
+            quantities=tuple(
+                dict.fromkeys(("energy", "divergence_error", *self.diagnostics.quantities))
+            ),
+            mode=self.diagnostics.mode,
+            fit_time_window=self.diagnostics.fit_time_window,
+            plugin_modules=self.diagnostics.plugin_modules,
+            plugin_entry_point_groups=self.diagnostics.plugin_entry_point_groups,
         )
         require_finite_energy(diagnostics["final_total_energy"], chunks.dt_warning)
         if chunks.dt_warning:
@@ -508,6 +529,21 @@ class Simulation:
                     "implicit_linear_iterations": int(np.sum(stats.linear_iterations)),
                 }
             )
+            if not (
+                diagnostics["implicit_converged"] and diagnostics["implicit_linear_converged"]
+            ):
+                warnings.warn(
+                    "backward Euler did not converge on every step; reduce dt or change the "
+                    "solver settings.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        diagnostics.update(
+            final_time=float(trajectory.times[-1]),
+            grid_shape=list(self.shape),
+            mesh_lower=list(self.lower),
+            mesh_upper=list(self.upper),
+        )
         config = self._config(effective_device_count)
         result = SimulationResult(
             trajectory=trajectory,
@@ -573,18 +609,13 @@ class Simulation:
         console.print(table)
 
     def _config(self, device_count: int) -> dict[str, object]:
-        parameters = (
-            asdict(self.equilibrium) if hasattr(self.equilibrium, "__dataclass_fields__") else {}
-        )
         return {
             "model": "reduced_mhd",
             "shape": list(self.shape),
             "lower": list(self.lower),
             "upper": list(self.upper),
-            "equilibrium": {
-                "name": getattr(self.equilibrium, "name", type(self.equilibrium).__name__),
-                "parameters": parameters,
-            },
+            "equilibrium": component_record(self.equilibrium),
+            "terms": [component_record(term) for term in self.terms],
             "resistivity": self.resistivity,
             "viscosity": self.viscosity,
             "dt": self.dt,
@@ -593,6 +624,25 @@ class Simulation:
             "save_every": self.save_every,
             "integrator": self.integrator,
             "dealiasing": self.dealiasing,
+            "solver": {
+                "rtol": self.solver.rtol,
+                "atol": self.solver.atol,
+                "nonlinear_max_steps": self.solver.nonlinear_max_steps,
+                "linear_restart": self.solver.linear_restart,
+                "linear_max_restarts": self.solver.linear_max_restarts,
+                "preconditioner": self.solver.preconditioner,
+            },
+            "diagnostics": {
+                "quantities": list(self.diagnostics.quantities),
+                "mode": list(self.diagnostics.mode),
+                "fit_time_window": (
+                    list(self.diagnostics.fit_time_window)
+                    if self.diagnostics.fit_time_window is not None
+                    else None
+                ),
+                "plugin_modules": list(self.diagnostics.plugin_modules),
+                "plugin_entry_point_groups": list(self.diagnostics.plugin_entry_point_groups),
+            },
             "device_count": device_count,
             "platform": jax.default_backend(),
             "x64": bool(jax.config.x64_enabled),

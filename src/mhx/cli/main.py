@@ -239,14 +239,36 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def _is_finite_value(value: Any) -> bool:
+    """Return False if any numeric scalar or array inside *value* is nonfinite."""
+    import numpy as np
+
+    if isinstance(value, dict):
+        return all(_is_finite_value(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_is_finite_value(item) for item in value)
+    try:
+        arr = np.asarray(value)
+    except (TypeError, ValueError):
+        return True
+    if arr.dtype.kind not in ("f", "c", "i", "u"):
+        return True
+    return bool(np.all(np.isfinite(arr)))
+
+
 def _run_simulation_config(cfg: RunConfig) -> Path:
     """Run a ``reduced_mhd``, ``mhd3d`` or ``compressible`` config and write its outputs."""
-    result = Simulation.from_config(cfg).run()
-    result.print_summary()
     run_dir = cfg.output_dir
     config_path = run_dir / "config_effective.json"
     diagnostics_path = run_dir / "diagnostics.json"
     config_path.write_text(json.dumps(cfg.to_dict(), indent=2, sort_keys=True), encoding="utf-8")
+    try:
+        result = Simulation.from_config(cfg).run()
+    except FloatingPointError as error:
+        diagnostics_path.write_text(json.dumps({"error": str(error)}, indent=2), encoding="utf-8")
+        typer.secho(f"{error} See {diagnostics_path}", err=True)
+        raise typer.Exit(code=1) from error
+    result.print_summary()
     diagnostics_path.write_text(
         json.dumps(_jsonable(result.diagnostics), indent=2, sort_keys=True),
         encoding="utf-8",
@@ -266,6 +288,15 @@ def _run_simulation_config(cfg: RunConfig) -> Path:
         claim_level="smoke",
         claim_scope="Config-driven run; not a validation or production claim.",
     )
+    if not _is_finite_value(result.diagnostics):
+        typer.secho(f"some diagnostics are not finite; see {diagnostics_path}", err=True)
+        raise typer.Exit(code=1)
+    if not (
+        result.diagnostics.get("implicit_converged", True)
+        and result.diagnostics.get("implicit_linear_converged", True)
+    ):
+        typer.secho(f"backward Euler did not converge; see {diagnostics_path}", err=True)
+        raise typer.Exit(code=1)
     return manifest_path
 
 
@@ -296,15 +327,16 @@ def figures(
         path=figure_dir / "energy_history.png",
     )
     flux_path = plot_flux_contours(final_state, path=figure_dir / "flux_final.png", x=x, y=y)
-    mode = tuple(int(value) for value in diagnostics["diagnostic_mode"])
-    amplitude_path = plot_mode_amplitude(
-        trajectory,
-        mode=mode,
-        path=figure_dir / "mode_amplitude.png",
-    )
     typer.echo(f"wrote {energy_path}")
     typer.echo(f"wrote {flux_path}")
-    typer.echo(f"wrote {amplitude_path}")
+    if "diagnostic_mode" in diagnostics:
+        mode = tuple(int(value) for value in diagnostics["diagnostic_mode"])
+        amplitude_path = plot_mode_amplitude(
+            trajectory,
+            mode=mode,
+            path=figure_dir / "mode_amplitude.png",
+        )
+        typer.echo(f"wrote {amplitude_path}")
     diagnostic_figures, diagnostic_warnings = write_diagnostic_figures_for_run(
         run_dir,
         figure_dir=figure_dir / "diagnostics",

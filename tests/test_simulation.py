@@ -16,6 +16,7 @@ import mhx
 import mhx.parallel as parallel_module
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral, to_spectral_state
 from mhx.io import read_reduced_mhd_trajectory_npz
+from mhx.physics import HyperResistivityTerm
 from mhx.state import ReducedMHDParams, ReducedMHDState
 from mhx.time_integrators import advance_rk4
 
@@ -426,6 +427,43 @@ def test_checked_strong_scaling_measurements_are_finite_and_faster() -> None:
         assert speedup[-1] > 1.5
 
     assert (ROOT / "docs" / "_static" / "readme" / "strong_scaling.png").is_file()
+
+
+def test_records_name_the_box_the_terms_and_every_equilibrium(tmp_path) -> None:
+    settings = dict(dt=0.001, t_end=0.001, verbose=False)
+    result = mhx.Simulation(
+        shape=(8, 8), terms=(HyperResistivityTerm(eta4=1.0e-6),), **settings
+    ).run()
+    assert result.config["terms"] == [
+        {"name": "hyper_resistivity", "parameters": {"eta4": 1.0e-6, "nu4": 0.0}}
+    ]
+    saved = result.save(tmp_path / "direct.npz")
+    with np.load(saved) as data:
+        saved_config = json.loads(str(data["config_json"]))
+    assert saved_config["solver"]["preconditioner"] == "spectral_diffusion"
+    assert saved_config["diagnostics"]["quantities"] == ["energy", "divergence_error"]
+
+    cases = (mhx.CosineTearingEquilibrium(), mhx.ZeroEquilibrium())
+    ensemble = mhx.Simulation(shape=(8, 8), **settings).run_ensemble(cases)
+    ensemble.save(tmp_path)
+    for index, name in enumerate(("cosine_tearing", "zero")):
+        with np.load(tmp_path / f"case_{index:03d}.npz") as data:
+            assert json.loads(str(data["config_json"]))["equilibrium"]["name"] == name
+
+    for equations in ("mhd3d", "compressible"):
+        config = mhx.Simulation(
+            equations=equations,
+            shape=(8, 8, 4),
+            upper=(4.0, 5.0, 6.0),
+            lower=(0.0,) * 3,
+            guide_field=(0.0, 0.0, 1.0),
+            equilibrium=mhx.OrszagTang3DEquilibrium(beta=0.5),
+            **settings,
+        ).run().config
+        assert config["upper"] == [4.0, 5.0, 6.0]
+        assert config["guide_field"] == [0.0, 0.0, 1.0]
+        assert config["integrator"] == "if_rk3"
+        assert config["equilibrium_parameters"] == {"beta": 0.5}
 
 
 @pytest.mark.parametrize(

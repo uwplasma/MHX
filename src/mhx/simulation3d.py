@@ -15,6 +15,7 @@ from jaxtyping import Array
 from rich.console import Console
 from rich.table import Table
 
+from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.numerics.spectral.pfft import shard_spectral
 from mhx.run_loop import require_finite_energy, run_chunks, stack_states
@@ -328,16 +329,23 @@ def run_mhd3d(simulation) -> MHD3DResult:
     require_finite_energy(diagnostics["final_total_energy"], chunks.dt_warning)
     if chunks.dt_warning:
         diagnostics["time_step_warning"] = chunks.dt_warning
+    record = component_record(equilibrium)
     config = {
         "equations": "mhd3d",
         "shape": list(shape),
+        "lower": [float(bound) for bound in simulation.lower],
+        "upper": [float(bound) for bound in simulation.upper],
+        "guide_field": [float(part) for part in simulation.guide_field],
+        "dissipation_order": int(simulation.dissipation_order),
+        "forced": simulation.forcing is not None,
         "viscosity": float(simulation.viscosity),
         "resistivity": float(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
         "save_every": int(simulation.save_every),
         "integrator": simulation.integrator,
-        "equilibrium": getattr(type(equilibrium), "name", type(equilibrium).__name__),
+        "equilibrium": record["name"],
+        "equilibrium_parameters": record["parameters"],
     }
     return MHD3DResult(
         trajectory=trajectory,
