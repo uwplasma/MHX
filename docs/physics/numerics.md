@@ -116,8 +116,8 @@ Two limits constrain $\Delta t$:
 
 A 2D RK4 run above either limit, or a 3D `mhd3d` run above the wave limit,
 continues with the given step and says that it is unstable: it gives a
-`RuntimeWarning`, prints the same text at the start and end of a verbose run,
-and saves it as `time_step_warning` with the diagnostics, or with the
+`RuntimeWarning` when it first finds this, prints the same text then and at the
+end of a verbose run, and saves it as `time_step_warning` with the diagnostics, or with the
 configuration of an ensemble. The text names the step, the limit and the step
 to set. Finite results of such a run can still be wrong.
 
