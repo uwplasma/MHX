@@ -31,6 +31,7 @@ from mhx.equations.reduced_mhd import (
     reduced_mhd_residual_norm,
     reduced_mhd_rhs,
     reduced_mhd_rhs_spectral,
+    to_spectral_state,
 )
 from mhx.grids import CartesianGrid
 from mhx.io import write_artifact_manifest
@@ -319,16 +320,18 @@ def test_spectral_rhs_validates_inputs() -> None:
     lengths = (2 * np.pi, 2 * np.pi)
     with pytest.raises(ValueError, match="same 2D shape"):
         reduced_mhd_rhs_spectral(
-            ReducedMHDState(jnp.ones((2, 8, 8)), jnp.ones((2, 8, 8))), params, lengths=lengths
+            ReducedMHDState(jnp.ones((2, 8, 8)), jnp.ones((2, 8, 8))), params, lengths=lengths, ny=8
         )
     with pytest.raises(ValueError, match="same 2D shape"):
         reduced_mhd_rhs_spectral(
-            ReducedMHDState(jnp.ones((8, 8)), jnp.ones((8, 4))), params, lengths=lengths
+            ReducedMHDState(jnp.ones((8, 8)), jnp.ones((8, 4))), params, lengths=lengths, ny=8
         )
     with pytest.raises(ValueError, match="expected 2 lengths, got 3"):
-        reduced_mhd_rhs_spectral(_state(), params, lengths=(1.0, 1.0, 1.0))
+        reduced_mhd_rhs_spectral(_state(), params, lengths=(1.0, 1.0, 1.0), ny=8)
     with pytest.raises(ValueError, match="dealiasing must be"):
-        reduced_mhd_rhs_spectral(_state(), params, lengths=lengths, dealiasing="bad")
+        reduced_mhd_rhs_spectral(_state(), params, lengths=lengths, ny=8, dealiasing="bad")
+    with pytest.raises(ValueError, match="use to_spectral_state"):
+        reduced_mhd_rhs_spectral(_state(), params, lengths=lengths, ny=8)
 
 
 def test_spectral_rhs_matches_physical_rhs() -> None:
@@ -337,10 +340,11 @@ def test_spectral_rhs_matches_physical_rhs() -> None:
     grid = CartesianGrid(shape=(16, 16), lower=(0.0, 0.0), upper=lengths)
     state = PeriodicDoubleHarrisEquilibrium(perturbation_amplitude=1e-2).initial_state(grid)
     physical = reduced_mhd_rhs(state, params, lengths=lengths, dealiasing="two_thirds")
-    state_hat = ReducedMHDState(jnp.fft.fft2(state.psi), jnp.fft.fft2(state.omega))
-    spectral = reduced_mhd_rhs_spectral(state_hat, params, lengths=lengths, dealiasing="two_thirds")
+    spectral = reduced_mhd_rhs_spectral(
+        to_spectral_state(state), params, lengths=lengths, dealiasing="two_thirds", ny=16
+    )
     np.testing.assert_allclose(
-        np.real(np.fft.ifft2(np.asarray(spectral.psi))), np.asarray(physical.psi), atol=1e-9
+        np.fft.irfft2(np.asarray(spectral.psi), s=(16, 16)), np.asarray(physical.psi), atol=1e-9
     )
 
 

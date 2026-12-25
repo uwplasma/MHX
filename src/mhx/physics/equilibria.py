@@ -59,6 +59,11 @@ class CosineTearingEquilibrium:
         return ReducedMHDState(psi=psi_equilibrium + perturbation, omega=omega)
 
 
+def _log_two_cosh(argument):
+    """Return ``log(2 cosh(argument))`` without the overflow of ``cosh``."""
+    return jnp.logaddexp(argument, -argument)
+
+
 @dataclass(frozen=True)
 class PeriodicDoubleHarrisEquilibrium:
     r"""Periodic double-Harris current sheet with an optional tearing seed.
@@ -99,8 +104,8 @@ class PeriodicDoubleHarrisEquilibrium:
             self.amplitude
             * self.width
             * (
-                jnp.log(jnp.cosh((x - sheet_left) / self.width))
-                - jnp.log(jnp.cosh((x - sheet_right) / self.width))
+                _log_two_cosh((x - sheet_left) / self.width)
+                - _log_two_cosh((x - sheet_right) / self.width)
             )
             - self.amplitude * x
         )
@@ -124,6 +129,9 @@ class OrszagTangEquilibrium:
     ``psi = cos(y) + 0.5 cos(2x)``. With the MHX convention
     ``B_perp=(psi_y, -psi_x)`` and ``v_perp=(phi_y, -phi_x)``, this gives the
     classic 2-D large-scale vortex ``v=(-sin y, sin x)``, ``B=(-sin y, sin 2x)``.
+
+    These formulas hold on the ``2 pi`` box. On any other box the coordinates
+    are scaled to it, and ``v`` and ``B`` keep the same values.
     """
 
     name: ClassVar[str] = "orszag_tang"
@@ -131,8 +139,9 @@ class OrszagTangEquilibrium:
 
     def initial_state(self, grid: CartesianGrid) -> ReducedMHDState:
         x, y = grid.mesh()
-        psi = jnp.cos(y) + 0.5 * jnp.cos(2.0 * x)
-        omega = -jnp.cos(x) - jnp.cos(y)
+        kx, ky = (2.0 * jnp.pi / length for length in grid.lengths)
+        psi = jnp.cos(ky * y) / ky + 0.5 * jnp.cos(2.0 * kx * x) / kx
+        omega = -kx * jnp.cos(kx * x) - ky * jnp.cos(ky * y)
         return ReducedMHDState(psi=psi, omega=omega)
 
 
