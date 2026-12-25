@@ -61,7 +61,10 @@ through `Simulation` prints its setup and timings, then writes
 `config_effective.json`, `diagnostics.json`, `trajectory.npz`, `summary.png`
 and `manifest.json`. It exits with code 1 when backward Euler does not converge
 or the fields or diagnostics are not finite. A run that stops early writes only
-`config_effective.json` and a `diagnostics.json` with the error. The
+`config_effective.json` and a `diagnostics.json` with the error. A run whose
+`time.dt` is above the [stability limit](../physics/numerics.md#choosing-the-step)
+prints a warning, saves it as `time_step_warning` in `diagnostics.json`, and
+exits with code 0 if it ends with finite values. The
 `[diagnostics]` table below applies to the two 2D models, and `mhx figures` and
 `mhx report` read their output. A 3D model raises an error for it.
 

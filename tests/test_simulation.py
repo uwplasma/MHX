@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 import jax
@@ -296,12 +297,12 @@ def test_run_prints_progress_and_raises_on_non_finite_fields(capsys) -> None:
     unstable = mhx.Simulation(shape=(64, 64), dt=0.2, t_end=8.0, save_every=10, verbose=False)
     with (
         pytest.warns(RuntimeWarning, match="estimated stability limit"),
-        pytest.raises(FloatingPointError, match="non-finite fields at step"),
+        pytest.raises(FloatingPointError, match="non-finite fields at step.*Set dt to"),
     ):
         unstable.run()
     with (
         pytest.warns(RuntimeWarning, match="estimated stability limit"),
-        pytest.raises(FloatingPointError, match="final energy is"),
+        pytest.raises(FloatingPointError, match="final energy is.*Set dt to"),
     ):
         mhx.Simulation(shape=(64, 64), dt=0.2, t_end=4.0, save_every=10, verbose=False).run()
 
@@ -338,12 +339,47 @@ def test_diffusive_limit_is_the_rk4_stability_boundary() -> None:
         return float(jnp.abs(final.psi).max() / jnp.abs(state.psi).max())
 
     assert growth(0.99 * limit) < 1.0 < growth(1.01 * limit)
-    with pytest.raises(ValueError, match="RK4 stability limit"):
-        mhx.Simulation(**settings, dt=1.01 * limit, t_end=1.01 * limit)
-    mhx.Simulation(**settings, dt=0.99 * limit, t_end=0.99 * limit)
-    mhx.Simulation(
-        **settings, dt=1.01 * limit, t_end=1.01 * limit, integrator="backward_euler"
-    )
+
+
+@pytest.mark.parametrize("ensemble", [False, True])
+def test_unstable_step_runs_with_a_warning_and_a_stable_step_is_silent(
+    ensemble, tmp_path, capsys
+) -> None:
+    def run(factor: float, **settings):
+        simulation = mhx.Simulation(
+            shape=(8, 8), dt=factor * limit, t_end=3 * factor * limit, save_every=2,
+            resistivity=0.5, viscosity=0.5, **settings,
+        )
+        if ensemble:
+            result = simulation.run_ensemble((simulation.equilibrium,))
+            path = result.save(tmp_path) / "case_000.npz"
+        else:
+            result = simulation.run()
+            path = result.save(tmp_path / "run.npz")
+        assert np.isfinite(np.asarray(result.trajectory.states.psi)).all()
+        assert result.trajectory.times[-1] == pytest.approx(3 * factor * limit)
+        with np.load(path) as saved:
+            return capsys.readouterr().out, "".join(str(saved[name]) for name in saved.files)
+
+    limit = mhx.Simulation(shape=(8, 8), resistivity=0.5, viscosity=0.5)._diffusive_dt()
+    with pytest.warns(RuntimeWarning, match="UNSTABLE TIME STEP") as caught:
+        printed, saved = run(1.01)
+    text = str(caught[0].message)
+    assert len(caught) == 1
+    assert f"dt = {1.01 * limit:g}" in text
+    assert f"limit {limit:.3g}" in text
+    assert f"Set dt to {0.99 * limit:.3g} or less" in text
+    assert printed.count(text) == 2
+    assert text in saved
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        outputs = [run(0.99)]
+        if not ensemble:
+            outputs.append(run(1.01, integrator="backward_euler"))
+    for printed, saved in outputs:
+        assert "UNSTABLE" not in printed
+        assert "time_step_warning" not in saved
 
 
 def test_wave_limit_of_a_uniform_field() -> None:

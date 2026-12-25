@@ -289,6 +289,7 @@ def run_ensemble(
             "equilibria": [component_record(case) for case in cases],
             "ensemble_size": len(cases),
             "parallel_axis": "case",
+            **({"time_step_warning": chunks.dt_warning} if chunks.dt_warning else {}),
         },
         compile_seconds=chunks.compile_seconds,
         run_seconds=chunks.run_seconds,
