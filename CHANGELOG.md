@@ -8,6 +8,17 @@ MHX uses semantic-versioned pre-releases while the rebuilt solver API matures.
   `evolve_backward_euler` now work; they raised an error before. Both modes use
   the implicit function theorem, so the derivative of a step that did not
   converge is NaN, and the preconditioner must be linear.
+- Tearing eigenvalue solves now warn, and their gates fail, when the growth rate
+  changes by more than 50 % on a grid twice as coarse or the grid step is larger
+  than 1.5 widths of the resistive layer. The dispersion scan uses 448 points and
+  the layer scan 256, because the old grid of 192 gave a growth rate 71 % too
+  large at `ka=0.9`.
+- The double-Harris growth gate holds the current sheet with a steady source,
+  uses 32 points across instead of 8, and checks its growth rate and mode on a
+  grid with twice the `nx`. The old gate passed with 3.5 times the converged rate.
+  New defaults: `ny` 6 instead of 8, `t_end` 10 instead of 4, `save_every` 50
+  instead of 20, and a tolerance of 0.1 % instead of 15 % between the fitted and
+  the linear rate.
 - Rebuilt the documentation: sphinx-book-theme with dark mode, a landing
   page with an autoplaying hero movie and section cards, and a Diataxis
   structure with getting-started, tutorial, how-to, physics, validation,

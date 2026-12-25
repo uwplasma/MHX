@@ -1,7 +1,7 @@
 # MHX
 
 [![CI](https://github.com/uwplasma/MHX/actions/workflows/ci.yml/badge.svg)](https://github.com/uwplasma/MHX/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/uwplasma/MHX/main/badges/coverage.json)](https://github.com/uwplasma/MHX/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/badge/coverage-%E2%89%A5%2095%25-brightgreen)](https://github.com/uwplasma/MHX/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/mhx/badge/?version=latest)](https://mhx.readthedocs.io/)
 
 MHX runs differentiable MHD models in JAX: two-dimensional reduced MHD,
