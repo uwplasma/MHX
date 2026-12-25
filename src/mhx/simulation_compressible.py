@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from jax.sharding import Mesh
 from rich.console import Console
 from rich.table import Table
 
+from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.equations.compressible import (
     CompressibleParams,
@@ -20,6 +20,8 @@ from mhx.equations.compressible import (
     compressible_nonlinear,
 )
 from mhx.numerics.spectral.pfft import shard_spectral
+from mhx.run_loop import run_chunks, stack_states
+from mhx.simulation3d import resolved_initial_fields
 from mhx.state.mhd3d import MHD3DTrajectory
 from mhx.time_integrators.low_storage import evolve_if_rk3
 
@@ -208,11 +210,6 @@ def run_compressible(simulation) -> CompressibleResult:
         for lower, upper in zip(simulation.lower, simulation.upper, strict=True)
     )
     equilibrium = simulation.equilibrium
-    if not hasattr(equilibrium, "initial_fields"):
-        raise TypeError(
-            "equations='compressible' needs a 3D equilibrium with "
-            "initial_fields, for example mhx.OrszagTang3DEquilibrium()"
-        )
 
     mesh: Mesh | None = None
     device_count = 1 if simulation.device_count is None else simulation.device_count
@@ -241,12 +238,12 @@ def run_compressible(simulation) -> CompressibleResult:
     k = mhd3d.wavevectors(shape, lengths)
     mask = mhd3d.two_thirds_mask_rfft(shape)
 
-    velocity, magnetic = equilibrium.initial_fields(shape)
+    u_hat, b_hat = resolved_initial_fields(simulation, k, mask, mesh)
     spectral = mhd3d.spectral_shape(shape)
     state0 = CompressibleState(
         lnrho_hat=jnp.zeros(spectral, dtype=complex),
-        u_hat=mhd3d.project(mhd3d.to_spectral(velocity, mesh=mesh), k),
-        b_hat=mhd3d.project(mhd3d.to_spectral(magnetic, mesh=mesh), k),
+        u_hat=u_hat,
+        b_hat=b_hat,
     )
     state0 = jax.tree.map(lambda leaf: shard_spectral(leaf, mesh), state0)
     zero_decay = CompressibleState(
@@ -260,24 +257,23 @@ def run_compressible(simulation) -> CompressibleResult:
             state, params, shape=shape, k=k, mask=mask, mesh=mesh
         )
 
-    def program(initial: CompressibleState) -> MHD3DTrajectory:
-        return evolve_if_rk3(
-            initial,
-            nonlinear,
-            zero_decay,
-            dt=simulation.dt,
-            steps=simulation.steps,
-            save_every=simulation.save_every,
+    def advance(state: CompressibleState, steps: int):
+        saved = evolve_if_rk3(
+            state, nonlinear, zero_decay, dt=simulation.dt, steps=steps, save_every=steps
         )
+        state = jax.tree.map(lambda leaf: leaf[-1], saved.states)
+        return state, state, None
 
-    compiled = jax.jit(program)
-    start = time.perf_counter()
-    lowered = compiled.lower(state0).compile()
-    compile_seconds = time.perf_counter() - start
-    start = time.perf_counter()
-    trajectory = lowered(state0)
-    jax.block_until_ready(trajectory)
-    run_seconds = time.perf_counter() - start
+    chunks = run_chunks(
+        advance,
+        state0,
+        state0,
+        dt=simulation.dt,
+        steps=simulation.steps,
+        save_every=simulation.save_every,
+        verbose=simulation.verbose,
+    )
+    trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
 
     final = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
     lnrho = mhd3d.to_physical(final.lnrho_hat[None], shape=shape, mesh=mesh)[0]
@@ -292,24 +288,31 @@ def run_compressible(simulation) -> CompressibleResult:
             )
         ),
     }
+    record = component_record(equilibrium)
     config = {
         "equations": "compressible",
         "shape": list(shape),
+        "lower": [float(bound) for bound in simulation.lower],
+        "upper": [float(bound) for bound in simulation.upper],
+        "guide_field": [float(part) for part in simulation.guide_field],
         "sound_speed": float(simulation.sound_speed),
         "viscosity": float(simulation.viscosity),
         "bulk_viscosity": float(simulation.bulk_viscosity),
         "resistivity": float(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
-        "equilibrium": getattr(type(equilibrium), "name", type(equilibrium).__name__),
+        "save_every": int(simulation.save_every),
+        "integrator": "if_rk3",
+        "equilibrium": record["name"],
+        "equilibrium_parameters": record["parameters"],
     }
     return CompressibleResult(
-        trajectory=MHD3DTrajectory(times=trajectory.times, states=trajectory.states),
+        trajectory=trajectory,
         shape=shape,
         parameters=params,
         config=config,
         diagnostics=diagnostics,
-        compile_seconds=compile_seconds,
-        run_seconds=run_seconds,
+        compile_seconds=chunks.compile_seconds,
+        run_seconds=chunks.run_seconds,
         device_count=device_count,
     )

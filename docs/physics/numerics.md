@@ -21,7 +21,9 @@ $$
 
 with integer mode numbers $m$ and $n$. MHX computes transforms with
 `jax.numpy.fft` and keeps both evolving fields in Fourier space between
-steps. Derivatives are diagonal there:
+steps. The fields are real, so the last axis holds only the modes $n \ge 0$.
+A sum over modes needs the weights of `mhx.numerics.spectral.parseval_weight`,
+which count the conjugate modes. Derivatives are diagonal there:
 
 $$
 \widehat{\partial_x f}_{\mathbf{k}} = i k_x \hat f_{\mathbf{k}}, \qquad
@@ -102,18 +104,24 @@ retained.
 
 Two limits constrain $\Delta t$:
 
-1. **Advection.** The fastest wave is the Alfvén wave on the sharpest
-   resolved scale. Keep $\Delta t \lesssim \Delta x / \max(|v|, |B_\perp|)$
-   with $\Delta x = L_x/N_x$.
-2. **Diffusion.** Explicit stability requires
-   $\Delta t\,\max(\eta,\nu)\,k_{\max}^2 \lesssim 2.8$ for RK4, where
-   $k_{\max}$ is the largest dealiased wavenumber. The limit scales as
-   $\Delta x^2/\max(\eta,\nu)$. The `hyper_resistivity` term scales as
-   $\Delta x^4/\eta_4$ and limits the step first when active.
+1. **Waves.** At a point with flow $v$ and field $B_\perp$, waves have
+   frequency $k\cdot(v\pm B_\perp)$. RK4 is stable for
+   $\Delta t\,\max|k\cdot(v\pm B_\perp)| < 2\sqrt2$, with $k$ up to the
+   dealiasing cutoff. The fields vary in space, so this is an estimate: a run
+   above it warns.
+2. **Diffusion.** RK4 needs $\Delta t\,\max(\eta,\nu)\,k_{\max}^2 < 2.785$,
+   where $k_{\max}$ is the shortest wave of the grid, since the filter does not
+   act on diffusion. This limit is exact, and MHX rejects a larger step. The
+   `hyper_resistivity` term scales as $\Delta x^4/\eta_4$, limits the step
+   first when active, and is not checked.
+
+`Simulation.run` checks each saved state and raises `FloatingPointError` when
+the fields stop being finite.
 
 The default `dt=2.0e-2` at $64^2$ resolution satisfies both limits with
-margin for the default equilibrium. Halve the step when you double the
-resolution, and rerun with a smaller step when energy behaves suspiciously.
+margin for the default equilibrium. When you double the
+resolution, halve the step for waves and divide it by four for diffusion. Rerun
+with a smaller step when energy behaves suspiciously.
 The [nonlinear gates](../validation/nonlinear.md) document the checked
 step and resolution combinations.
 
@@ -213,6 +221,7 @@ import math
 
 from mhx.equations.reduced_mhd import reduced_mhd_rhs_spectral, to_spectral_state
 from mhx.grids import CartesianGrid
+from mhx.numerics.spectral import parseval_weight
 from mhx.physics import CosineTearingEquilibrium
 from mhx.state import ReducedMHDParams
 from mhx.time_integrators import evolve_rk4
@@ -229,10 +238,12 @@ def loss(resistivity):
     params = ReducedMHDParams(resistivity=resistivity, viscosity=5e-3)
 
     def rhs(state):
-        return reduced_mhd_rhs_spectral(state, params, lengths=grid.lengths)
+        return reduced_mhd_rhs_spectral(
+            state, params, lengths=grid.lengths, ny=grid.shape[1]
+        )
 
     trajectory = evolve_rk4(state0, rhs, dt=2e-2, steps=20, save_every=20)
-    return jnp.sum(jnp.abs(trajectory.states.psi[-1]) ** 2)
+    return jnp.sum(parseval_weight(grid.shape) * jnp.abs(trajectory.states.psi[-1]) ** 2)
 
 
 value, gradient = jax.value_and_grad(loss)(jnp.asarray(5e-3))
