@@ -24,7 +24,7 @@ from mhx.diagnostics.spectra import fit_power_law, magnetic_power_spectrum_2d
 from mhx.equations.arakawa_reduced_mhd import arakawa_reduced_mhd_rhs
 from mhx.grids import CartesianGrid
 from mhx.io import write_manifest
-from mhx.numerics.spectral import laplacian
+from mhx.numerics.spectral import laplacian, spectral_filter
 from mhx.state import ReducedMHDParams, ReducedMHDState
 
 TURBULENT_SPECTRUM_SCHEMA = "mhx.validation.turbulent_spectrum.v1"
@@ -47,19 +47,7 @@ class TurbulentSpectrumResult:
 
 def _apply_2_3_dealiasing(state: ReducedMHDState) -> ReducedMHDState:
     """Apply the 2/3 dealiasing rule in Fourier space to prevent aliasing instability."""
-
-    def dealias_array(field: jnp.ndarray) -> jnp.ndarray:
-        mask = jnp.ones_like(field, dtype=bool)
-        for axis in range(field.ndim):
-            n = field.shape[axis]
-            k = jnp.fft.fftfreq(n) * n
-            axis_mask = jnp.abs(k) <= (n / 3.0)
-            shape = [1] * field.ndim
-            shape[axis] = n
-            mask = mask & jnp.reshape(axis_mask, shape)
-        return jnp.real(jnp.fft.ifftn(jnp.where(mask, jnp.fft.fftn(field), 0.0)))
-
-    return ReducedMHDState(psi=dealias_array(state.psi), omega=dealias_array(state.omega))
+    return ReducedMHDState(psi=spectral_filter(state.psi), omega=spectral_filter(state.omega))
 
 
 def run_turbulent_spectrum_validation(

@@ -253,3 +253,14 @@ def test_gradient_of_energy_with_respect_to_viscosity_matches_fd() -> None:
     assert relative < 1.0e-6
     plain = jax.grad(lambda v: loss(v, False))(nu)
     assert abs(float(plain - gradient)) <= 1.0e-13 * abs(float(gradient))
+
+
+@pytest.mark.parametrize("shape", [(24, 15, 18), (48, 6, 96), (16, 17, 32), (64, 8, 128)])
+def test_two_thirds_mask_excludes_quadratic_aliases(shape) -> None:
+    """At 3 k = n the product of two +k waves folds back onto -k."""
+    mask = np.asarray(mhd3d.two_thirds_mask_rfft(shape))
+    for axis, n in enumerate(shape):
+        line = np.moveaxis(mask, axis, 0)[:, 0, 0]
+        indices = np.arange(line.size)
+        modes = np.minimum(indices, n - indices)
+        np.testing.assert_array_equal(line, 3 * modes < n)
