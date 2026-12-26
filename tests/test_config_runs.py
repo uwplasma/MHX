@@ -80,7 +80,7 @@ def test_example_config_loads_and_runs_through_the_cli(path: Path, tmp_path: Pat
     assert manifest["claim_level"] == "smoke"
     assert set(manifest["outputs"]) >= {"config", "diagnostics", "trajectory", "figure"}
     diagnostics = json.loads((run_dir / "diagnostics.json").read_text(encoding="utf-8"))
-    assert diagnostics["final_magnetic_divergence_linf"] < 1.0e-6
+    assert diagnostics["final_magnetic_divergence_linf"] < 1.0e-10
     if "final_total_energy" in diagnostics:
         assert diagnostics["final_total_energy"] > 0.0
     else:
