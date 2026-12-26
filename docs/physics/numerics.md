@@ -271,8 +271,9 @@ build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
 a traced value, so keep both positive.
 
 `mhx.Simulation.run` differentiates too, except in `dt` and `t_end`. A traced
-run cannot raise or warn, so check two fields of its result. Discard values and
-derivatives when `valid` is false. `unstable_dt` is true when the time step was
+run cannot raise or warn, so check two fields of its result. `valid` is false
+where a normal run raises, for example for a negative, NaN or infinite
+dissipation coefficient; discard its values and derivatives. `unstable_dt` is true when the time step was
 above the stability estimate. False means only that no warning was triggered:
 backward Euler and the compressible model have no estimate, and the 2D estimate
 leaves out physics terms.

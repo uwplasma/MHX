@@ -15,7 +15,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
-from mhx._checks import is_traced, nan_unless, to_host
+from mhx._checks import is_traced, nan_unless, require_nonnegative, to_host
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, total_energy, trajectory_energies
 from mhx.ensemble import EnsembleResult, component_record, run_ensemble
@@ -57,14 +57,13 @@ class SimulationResult:
     Use :meth:`print_summary`, :meth:`plot`, and :meth:`save` after a run.
     The full saved field history is available through :attr:`trajectory`.
 
-    ``valid`` is false when backward Euler did not converge or a dissipation coefficient
-    is negative, also one that a physics term lists in its ``dissipation_coefficients``.
-    A user's term without that list is not judged. Inside ``jax.grad`` or ``jax.jit`` it
-    is also false where a normal run raises, and the fields and energies are then NaN.
-    ``unstable_dt`` is true when the time step was above the stability estimate. It does
-    not make a run invalid, but finite results can then be wrong. False means only that
-    no warning was triggered: backward Euler and the compressible model have no
-    estimate, and the 2D estimate leaves out physics terms.
+    ``valid`` is false when backward Euler did not converge. Inside ``jax.grad`` or
+    ``jax.jit`` nothing can raise, so it is also false there where a normal run raises,
+    for example for a negative, NaN or infinite dissipation coefficient; the fields and
+    energies are then NaN. ``unstable_dt`` is true when the time step was above the
+    stability estimate. It does not make a run invalid, but finite results can then be
+    wrong. False means only that no warning was triggered: backward Euler and the
+    compressible model have no estimate, and the 2D estimate leaves out physics terms.
     """
 
     trajectory: ReducedMHDTrajectory
@@ -371,6 +370,7 @@ class Simulation:
                 "dt and t_end set the number of steps and cannot be traced; to "
                 "differentiate in dt, use the functions of mhx.time_integrators"
             )
+        require_nonnegative(self._dissipation_coefficients())
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
         if self.t_end <= 0.0:
@@ -609,7 +609,7 @@ class Simulation:
         return result
 
     def _dissipation_coefficients(self) -> list[tuple[str, Any]]:
-        """Names and values of all coefficients that must not be negative.
+        """Names and values of all coefficients that must be finite and not negative.
 
         These are the three of the simulation and those that a physics term lists in
         its ``dissipation_coefficients``.
@@ -622,10 +622,13 @@ class Simulation:
         return named
 
     def _inputs_are_valid(self) -> bool | jax.Array:
-        """Whether the box is positive and no dissipation coefficient is negative."""
+        """Whether the box is positive and every dissipation coefficient is usable.
+
+        Known values were checked before; this finds bad traced ones.
+        """
         valid = jnp.all(jnp.asarray(self.upper) > jnp.asarray(self.lower))
         for _, value in self._dissipation_coefficients():
-            valid = valid & jnp.all(jnp.asarray(value) >= 0.0)
+            valid = valid & jnp.all(jnp.isfinite(value) & (jnp.asarray(value) >= 0.0))
         return to_host(valid, bool)
 
     def _diffusive_dt(self) -> float | jax.Array:
