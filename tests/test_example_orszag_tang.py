@@ -55,6 +55,7 @@ def test_autodiff_optimization(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert len(ns["history"]) == 2
     assert all(np.isfinite(loss) for _, loss, _, _ in ns["history"])
     assert ns["final_eta"] > 0.0 and ns["final_nu"] > 0.0
+    assert (ns["final_eta"], ns["final_nu"]) == min(ns["history"], key=lambda s: s[1])[2:]
 
 
 def test_autodiff_optimization_rejects_partial_blocks(
