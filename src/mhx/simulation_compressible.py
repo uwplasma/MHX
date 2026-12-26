@@ -28,7 +28,11 @@ from mhx.time_integrators.low_storage import evolve_if_rk3
 
 @dataclass(frozen=True)
 class CompressibleResult:
-    """Trajectory, diagnostics, and timings from a compressible run."""
+    """Trajectory, diagnostics, and timings from a compressible run.
+
+    ``valid`` is as in :class:`mhx.simulation.SimulationResult`. ``unstable_dt`` is
+    always false, because this model has no stability estimate.
+    """
 
     trajectory: MHD3DTrajectory
     shape: tuple[int, int, int]

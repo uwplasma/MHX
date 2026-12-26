@@ -57,11 +57,14 @@ class SimulationResult:
     Use :meth:`print_summary`, :meth:`plot`, and :meth:`save` after a run.
     The full saved field history is available through :attr:`trajectory`.
 
-    ``valid`` is false when backward Euler did not converge or a dissipation
-    coefficient is negative. Inside ``jax.grad`` or ``jax.jit`` it is also false where
-    a normal run raises, and the fields and energies are then NaN. ``unstable_dt``
-    is true when the time step was above the stability estimate. It does not make a
-    run invalid, but finite results can then be wrong.
+    ``valid`` is false when backward Euler did not converge or a dissipation coefficient
+    is negative, also one that a physics term lists in its ``dissipation_coefficients``.
+    A user's term without that list is not judged. Inside ``jax.grad`` or ``jax.jit`` it
+    is also false where a normal run raises, and the fields and energies are then NaN.
+    ``unstable_dt`` is true when the time step was above the stability estimate. It does
+    not make a run invalid, but finite results can then be wrong. False means only that
+    no warning was triggered: backward Euler and the compressible model have no
+    estimate, and the 2D estimate leaves out physics terms.
     """
 
     trajectory: ReducedMHDTrajectory
@@ -418,7 +421,8 @@ class Simulation:
         Where a normal run raises, or backward Euler does not converge, ``valid`` is
         false and the fields and energies are NaN. Their derivatives are NaN or zero:
         discard them whenever ``valid`` is false. An unstable time step cannot warn
-        there: check ``unstable_dt``.
+        there: check ``unstable_dt``, which is always false for backward Euler and the
+        compressible model because they have no stability estimate.
         """
         if self.equations == "mhd3d":
             from mhx.simulation3d import run_mhd3d
@@ -606,9 +610,14 @@ class Simulation:
 
     def _inputs_are_valid(self) -> bool | jax.Array:
         """Whether the box is positive and no dissipation coefficient is negative."""
-        coefficients = (self.resistivity, self.viscosity, self.bulk_viscosity)
+        coefficients = [self.resistivity, self.viscosity, self.bulk_viscosity]
+        for term in self.terms:
+            names = getattr(term, "dissipation_coefficients", ())
+            coefficients.extend(getattr(term, name) for name in names)
         valid = jnp.all(jnp.asarray(self.upper) > jnp.asarray(self.lower))
-        return to_host(valid & jnp.all(jnp.asarray(coefficients) >= 0.0), bool)
+        for coefficient in coefficients:
+            valid = valid & jnp.all(jnp.asarray(coefficient) >= 0.0)
+        return to_host(valid, bool)
 
     def _diffusive_dt(self) -> float | jax.Array:
         """Largest stable RK4 step for diffusion of the shortest grid wave."""

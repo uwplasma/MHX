@@ -35,7 +35,10 @@ class Equilibrium3D(Protocol):
 
 @dataclass(frozen=True)
 class MHD3DResult:
-    """Trajectory, diagnostics, and timings from one 3D simulation."""
+    """Trajectory, diagnostics, and timings from one 3D simulation.
+
+    ``valid`` and ``unstable_dt`` are as in :class:`mhx.simulation.SimulationResult`.
+    """
 
     trajectory: MHD3DTrajectory
     shape: tuple[int, int, int]
