@@ -8,6 +8,7 @@ from typing import Any, ClassVar, Protocol
 
 import jax.numpy as jnp
 
+from mhx._checks import is_known, is_traced, nan_unless, require_positive
 from mhx.grids import CartesianGrid
 from mhx.state import ReducedMHDState
 
@@ -92,9 +93,8 @@ class PeriodicDoubleHarrisEquilibrium:
     description: ClassVar[str] = "Periodic double-Harris current sheet with optional seed."
 
     def initial_state(self, grid: CartesianGrid) -> ReducedMHDState:
-        if self.width <= 0.0:
-            raise ValueError("width must be positive")
-        if self.amplitude == 0.0:
+        require_positive("width must be positive", self.width)
+        if is_known(self.amplitude) and self.amplitude == 0.0:
             raise ValueError("amplitude must be nonzero")
         x, y = grid.mesh()
         length_x, length_y = grid.lengths
@@ -110,7 +110,7 @@ class PeriodicDoubleHarrisEquilibrium:
             - self.amplitude * x
         )
         flux = flux - jnp.mean(flux)
-        if self.perturbation_amplitude != 0.0:
+        if not is_known(self.perturbation_amplitude) or self.perturbation_amplitude != 0.0:
             mode_x, mode_y = self.perturbation_mode
             perturbation = (
                 self.perturbation_amplitude
@@ -118,6 +118,8 @@ class PeriodicDoubleHarrisEquilibrium:
                 * jnp.cos(2.0 * jnp.pi * mode_y * y / length_y)
             )
             flux = flux + perturbation
+        if is_traced((self.width, self.amplitude)):
+            flux = nan_unless((self.width > 0.0) & (self.amplitude != 0.0), flux)
         return ReducedMHDState(psi=flux, omega=jnp.zeros_like(flux))
 
 

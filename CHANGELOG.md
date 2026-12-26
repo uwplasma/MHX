@@ -4,6 +4,13 @@ MHX uses semantic-versioned pre-releases while the rebuilt solver API matures.
 
 ## Unreleased
 
+- `Simulation.run` now works inside `jax.grad` and `jax.jit` for all three models,
+  with traced dissipation, box bounds, equilibrium parameters or physics terms.
+  Such a run prints nothing. Results have two new fields. `valid` is false where a
+  normal run raises, backward Euler does not converge or a dissipation coefficient
+  is negative; in a traced run the fields and energies are then NaN, and their
+  derivatives are NaN or zero and must be discarded. `unstable_dt` is true when the
+  time step is above the stability estimate; the run stays valid.
 - Reverse-mode gradients through `backward_euler_step` and
   `evolve_backward_euler` now work; they raised an error before. Both modes use
   the implicit function theorem, so the derivative of a step that did not

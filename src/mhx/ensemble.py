@@ -23,7 +23,7 @@ from mhx.grids import CartesianGrid
 from mhx.io import write_reduced_mhd_trajectory_npz
 from mhx.parallel import make_device_mesh
 from mhx.physics import Equilibrium
-from mhx.run_loop import run_chunks, stack_states
+from mhx.run_loop import run_chunks
 from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
 from mhx.time_integrators import advance_rk4
 
@@ -260,8 +260,9 @@ def run_ensemble(
         stable_dt=stable_dt,
         stop=False,
         verbose=simulation.verbose,
+        axis=1,
     )
-    fields = stack_states(chunks.states, axis=1)
+    fields = chunks.states
 
     def case_is_finite(case: jax.Array) -> jax.Array:
         final = ReducedMHDState(psi=case[-1, 0], omega=case[-1, 1])
