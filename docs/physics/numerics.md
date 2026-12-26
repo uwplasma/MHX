@@ -270,9 +270,12 @@ The box length and the time step are parameters like any other. For the box,
 build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
 a traced value, so keep both positive.
 
-`mhx.Simulation.run` itself is not differentiable. It wraps the core with
-timing, printing, and file output for convenience. Differentiable work calls
-the functional layer directly, as above.
+`mhx.Simulation.run` differentiates too, except in `dt` and `t_end`. A traced
+run cannot raise or warn, so check two fields of its result. Discard values and
+derivatives when `valid` is false. `unstable_dt` is true when the time step was
+above the stability estimate. False means only that no warning was triggered:
+backward Euler and the compressible model have no estimate, and the 2D estimate
+leaves out physics terms.
 
 ### Validate every gradient
 

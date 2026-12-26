@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -10,7 +12,12 @@ import pytest
 import mhx
 from mhx._checks import nan_unless
 from mhx.config import DiagnosticsConfig
-from mhx.physics import HyperResistivityTerm
+from mhx.physics import (
+    ElectronPressureTensorTerm,
+    HyperResistivityTerm,
+    ToyHallOhmTerm,
+    VorticityDragTerm,
+)
 from mhx.physics.equilibria import OrszagTangEquilibrium
 
 BASE = {
@@ -193,6 +200,64 @@ def test_negative_dissipation_is_invalid(name) -> None:
     energy, (valid, _) = jax.jit(_energy_and_flags(run))(-1.0e-3)
     assert not valid
     assert jnp.isnan(energy)
+
+
+@pytest.mark.parametrize(
+    ("term", "name", "dissipative"),
+    [
+        (HyperResistivityTerm, "eta4", True),
+        (HyperResistivityTerm, "nu4", True),
+        (VorticityDragTerm, "rate", True),
+        (ElectronPressureTensorTerm, "chi_x", True),
+        (ElectronPressureTensorTerm, "chi_y", True),
+        (ToyHallOhmTerm, "ion_skin_depth", False),
+    ],
+)
+def test_negative_dissipation_of_a_term_is_invalid(term, name, dissipative) -> None:
+    def run(value):
+        return _orszag_tang(terms=(term(**{name: value}),))
+
+    traced = jax.jit(_energy_and_flags(run))
+    for value in (-1.0e-4, 0.0, 1.0e-4):
+        expected = value >= 0.0 or not dissipative
+        normal = run(value)
+        assert normal.valid is expected
+        assert np.isfinite(normal.diagnostics["final_total_energy"])
+        energy, (valid, _) = traced(value)
+        assert bool(valid) is expected
+        assert bool(jnp.isfinite(energy)) is expected
+
+
+def test_a_term_without_listed_coefficients_is_not_judged() -> None:
+    @dataclass(frozen=True)
+    class Growth:
+        rate: float
+        name = "growth"
+
+        def rhs_addition(self, state, params, *, lengths):
+            return jax.tree.map(lambda leaf: self.rate * leaf, state)
+
+    class ListedGrowth(Growth):
+        dissipation_coefficients = ("rate",)
+
+    assert _orszag_tang(terms=(Growth(-1.0e-3),)).valid is True
+    assert _orszag_tang(terms=(ListedGrowth(-1.0e-3),)).valid is False
+
+
+def test_runs_without_a_stability_estimate_do_not_flag_the_time_step() -> None:
+    """The same step triggers the warning of the explicit 2D scheme."""
+    settings = {"resistivity": 10.0, "dt": 0.05, "t_end": 0.05}
+    with pytest.warns(RuntimeWarning, match="UNSTABLE TIME STEP"):
+        assert _orszag_tang(**settings).unstable_dt is True
+    implicit = _orszag_tang(integrator="backward_euler", **settings)
+    compressible = _orszag_tang(
+        equations="compressible",
+        shape=(8, 8, 8),
+        equilibrium=mhx.OrszagTang3DEquilibrium(),
+        **settings,
+    )
+    assert implicit.unstable_dt is False
+    assert compressible.unstable_dt is False
 
 
 def _resistive_run(resistivity):
