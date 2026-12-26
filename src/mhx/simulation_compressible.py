@@ -8,7 +8,6 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.sharding import Mesh
 from rich.console import Console
 from rich.table import Table
 
@@ -21,7 +20,7 @@ from mhx.equations.compressible import (
 )
 from mhx.numerics.spectral.pfft import shard_spectral
 from mhx.run_loop import run_chunks, stack_states
-from mhx.simulation3d import resolved_initial_fields
+from mhx.simulation3d import resolved_initial_fields, slab_mesh
 from mhx.state.mhd3d import MHD3DTrajectory
 from mhx.time_integrators.low_storage import evolve_if_rk3
 
@@ -211,22 +210,7 @@ def run_compressible(simulation) -> CompressibleResult:
     )
     equilibrium = simulation.equilibrium
 
-    mesh: Mesh | None = None
-    device_count = 1 if simulation.device_count is None else simulation.device_count
-    if device_count < 1:
-        raise ValueError(f"device_count must be at least 1, got {device_count}")
-    if device_count > 1:
-        devices = jax.devices()[:device_count]
-        if len(devices) < device_count:
-            raise ValueError(
-                f"requested device_count={device_count}, "
-                f"only {len(devices)} JAX device(s) available"
-            )
-        if shape[0] % device_count or shape[1] % device_count:
-            raise ValueError(
-                "shape[0] and shape[1] must divide evenly by device_count"
-            )
-        mesh = Mesh(np.asarray(devices), axis_names=("x",))
+    mesh, device_count = slab_mesh(shape, simulation.device_count)
 
     params = CompressibleParams(
         sound_speed=simulation.sound_speed,
