@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import fields, is_dataclass
 from typing import Any
 
 import jax
+import jax.numpy as jnp
 
 
 def is_known(value: Any) -> bool:
@@ -14,6 +17,39 @@ def is_known(value: Any) -> bool:
     results can be differentiated with respect to it.
     """
     return not isinstance(value, jax.core.Tracer)
+
+
+def is_traced(value: Any) -> bool:
+    """Return whether a pytree or dataclass holds a traced value at any depth."""
+    return any(
+        any(is_traced(getattr(leaf, item.name)) for item in fields(leaf))
+        if is_dataclass(leaf) and not isinstance(leaf, type)
+        else not is_known(leaf)
+        for leaf in jax.tree.leaves(value)
+    )
+
+
+def to_host(value: Any, kind: Callable[[Any], Any] = float) -> Any:
+    """Return ``kind(value)``, or a traced ``value`` unchanged."""
+    return kind(value) if is_known(value) else value
+
+
+def nan_unless(valid: Any, tree: Any) -> Any:
+    """Return ``tree`` where ``valid`` is true, and NaN elsewhere.
+
+    Valid values keep their bits, except subnormal ones on the CPU. Derivatives of an
+    invalid result are NaN, or zero with respect to an input that reaches it only
+    through ``valid``. Discard them. ``jnp.where`` on the leaves would make all zero.
+    """
+    factor = jnp.where(valid, 1.0, jnp.nan)
+
+    def scale(leaf: Any) -> Any:
+        real_factor = factor.astype(leaf.real.dtype)
+        if jnp.iscomplexobj(leaf):
+            return jax.lax.complex(leaf.real * real_factor, leaf.imag * real_factor)
+        return leaf * real_factor
+
+    return jax.tree.map(scale, tree)
 
 
 def require_positive(message: str, *values: Any) -> None:

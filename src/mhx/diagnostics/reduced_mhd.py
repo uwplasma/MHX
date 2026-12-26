@@ -14,6 +14,7 @@ from typing import Any
 import jax.numpy as jnp
 from jaxtyping import Array
 
+from mhx._checks import to_host
 from mhx.numerics.spectral import parseval_weight, spectral_wavenumbers
 from mhx.state import ReducedMHDState, ReducedMHDTrajectory
 
@@ -426,10 +427,12 @@ def default_diagnostics_registry() -> DiagnosticsRegistry:
 def _energy_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
     energies = trajectory_energies(context.trajectory, lengths=context.lengths)
     return {
-        "initial_total_energy": float(total_energy(context.initial_state, lengths=context.lengths)),
-        "final_total_energy": float(energies["total"][-1]),
-        "final_magnetic_energy": float(energies["magnetic"][-1]),
-        "final_kinetic_energy": float(energies["kinetic"][-1]),
+        "initial_total_energy": to_host(
+            total_energy(context.initial_state, lengths=context.lengths)
+        ),
+        "final_total_energy": to_host(energies["total"][-1]),
+        "final_magnetic_energy": to_host(energies["magnetic"][-1]),
+        "final_kinetic_energy": to_host(energies["kinetic"][-1]),
     }
 
 
@@ -446,10 +449,10 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
             None if context.fit_time_window is None else list(context.fit_time_window)
         ),
         "fit_sample_count": float(fit_times.shape[0]),
-        "initial_mode_amplitude": float(amplitudes[0]),
-        "final_mode_amplitude": float(amplitudes[-1]),
+        "initial_mode_amplitude": to_host(amplitudes[0]),
+        "final_mode_amplitude": to_host(amplitudes[-1]),
         "gamma_fit": (
-            float(fit_exponential_growth(fit_times, fit_amplitudes))
+            to_host(fit_exponential_growth(fit_times, fit_amplitudes))
             if fit_times.shape[0] > 1
             else None
         ),
@@ -462,7 +465,7 @@ def _divergence_error_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         omega=context.trajectory.states.omega[-1],
     )
     return {
-        "final_magnetic_divergence_linf": float(
+        "final_magnetic_divergence_linf": to_host(
             magnetic_divergence_linf(final_state, lengths=context.lengths)
         )
     }
