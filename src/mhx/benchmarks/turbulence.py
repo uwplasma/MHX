@@ -9,10 +9,10 @@ from typing import Any
 
 import jax.numpy as jnp
 import numpy as np
+from scipy.signal import resample
 
 from mhx.config import MeshConfig
 from mhx.diagnostics import (
-    detect_flux_critical_points,
     kinetic_energy,
     magnetic_divergence_linf,
     magnetic_energy,
@@ -27,7 +27,9 @@ from mhx.time_integrators import evolve_rk4
 
 TURBULENCE_DOMAIN = (2.0 * np.pi, 2.0 * np.pi)
 DECAYING_MHD_TURBULENCE_SCHEMA = "mhx.validation.decaying_mhd_turbulence.v1"
-FORCED_TURBULENT_RECONNECTION_SCHEMA = "mhx.validation.forced_turbulent_reconnection.v1"
+FORCED_TURBULENT_RECONNECTION_SCHEMA = "mhx.validation.forced_turbulent_reconnection.v2"
+# Version 1 histories hold one flux, averaged over the X and O points of both sheets.
+_FORCED_TURBULENT_RECONNECTION_SCHEMA_V1 = "mhx.validation.forced_turbulent_reconnection.v1"
 FORCED_TURBULENT_RECONNECTION_READINESS_SCHEMA = (
     "mhx.validation.forced_turbulent_reconnection.readiness.v1"
 )
@@ -49,7 +51,7 @@ class TurbulenceResult:
     vorticity_linf: np.ndarray
     current_high_k_fraction: np.ndarray
     magnetic_divergence_linf: np.ndarray
-    reconnection_proxy: np.ndarray | None
+    reconnection_proxy: np.ndarray | None  # (time, sheet): positive, negative current
     reconnection_rate_proxy: np.ndarray | None
     initial_state: ReducedMHDState
     final_state: ReducedMHDState
@@ -275,11 +277,8 @@ def run_forced_turbulent_reconnection_validation(
     )
     _, max_energy_growth = _energy_drop_and_growth(result.total_energy)
     current_linf_growth = float(np.max(result.current_linf) - result.current_linf[0])
-    proxy_change = float(
-        np.max(result.reconnection_proxy) - np.min(result.reconnection_proxy)
-        if result.reconnection_proxy is not None
-        else 0.0
-    )
+    sheet_changes = np.ptp(result.reconnection_proxy, axis=0)
+    proxy_change = float(np.min(sheet_changes))
     checks = {
         "finite_histories": _finite_result(result),
         "reconnection_proxy_changes": proxy_change >= min_reconnection_proxy_change,
@@ -313,6 +312,10 @@ def run_forced_turbulent_reconnection_validation(
         "max_current_linf": float(np.max(result.current_linf)),
         "current_linf_growth": current_linf_growth,
         "reconnection_proxy_change": proxy_change,
+        "reconnection_proxy_change_by_sheet": {
+            "positive_current": float(sheet_changes[0]),
+            "negative_current": float(sheet_changes[1]),
+        },
         "max_abs_reconnection_rate_proxy": float(np.max(np.abs(result.reconnection_rate_proxy))),
         "max_magnetic_divergence_linf": float(np.max(result.magnetic_divergence_linf)),
         "references": {
@@ -450,6 +453,9 @@ def assess_forced_turbulent_reconnection_readiness(
         if history
         else np.asarray([], dtype=np.float64)
     )
+    time_valid = time_values.ndim == 1 and bool(np.all(np.diff(time_values) > 0.0))
+    if time_values.ndim != 1:
+        time_values = np.asarray([], dtype=np.float64)
     history_sample_count = int(time_values.size)
     terminal_time = float(time_values[-1]) if time_values.size else float("nan")
     proxy = (
@@ -462,9 +468,17 @@ def assess_forced_turbulent_reconnection_readiness(
         if history and "reconnection_rate_proxy" in history
         else np.asarray([], dtype=np.float64)
     )
-    proxy_change = float(np.max(proxy) - np.min(proxy)) if proxy.size else 0.0
-    max_proxy = float(np.max(proxy)) if proxy.size else 0.0
-    max_abs_rate = float(np.max(np.abs(rate))) if rate.size else 0.0
+    legacy = history_schema == _FORCED_TURBULENT_RECONNECTION_SCHEMA_V1
+    layout = time_values.shape if legacy else (*time_values.shape, 2)
+    layout_valid = time_valid and history_sample_count > 0 and proxy.shape == rate.shape == layout
+    # One column per sheet, or the single flux of a version 1 history.
+    proxy, rate = (
+        x.reshape(history_sample_count, -1) if layout_valid else np.zeros((1, 1))
+        for x in (proxy, rate)
+    )
+    proxy_changes = np.ptp(proxy, axis=0)
+    max_abs_rates = np.max(np.abs(rate), axis=0)
+    rate_passes = max_abs_rates >= min_abs_reconnection_rate_proxy
     relative_energy_growth = (
         _relative_energy_growth(np.asarray(history["total_energy"], dtype=np.float64))
         if history and "total_energy" in history
@@ -480,17 +494,17 @@ def assess_forced_turbulent_reconnection_readiness(
         "execution_validation_present": run_validation is not None,
         "run_manifest_present": run_manifest is not None,
         "execution_validation_passed": bool(run_validation and run_validation.get("passed")),
-        "history_schema_supported": history_schema == FORCED_TURBULENT_RECONNECTION_SCHEMA,
+        "history_schema_supported": layout_valid
+        and (legacy or history_schema == FORCED_TURBULENT_RECONNECTION_SCHEMA),
         "required_history_keys_present": history_keys_present,
         "finite_history_arrays": finite_histories,
         "minimum_history_samples": history_sample_count >= min_history_samples,
         "minimum_duration_reached": bool(np.isfinite(terminal_time) and terminal_time >= min_t_end),
         "positive_reconnection_proxy_or_rate": bool(
-            max_proxy > 0.0 or max_abs_rate >= min_abs_reconnection_rate_proxy
+            np.all((np.max(proxy, axis=0) > 0.0) | rate_passes)
         ),
         "nontrivial_reconnection_proxy_or_rate": bool(
-            proxy_change >= min_reconnection_proxy_change
-            or max_abs_rate >= min_abs_reconnection_rate_proxy
+            np.all((proxy_changes >= min_reconnection_proxy_change) | rate_passes)
         ),
         "energy_growth_within_tolerance": relative_energy_growth <= max_relative_energy_growth,
         "summary_figure_present_or_not_required": (not require_summary)
@@ -517,11 +531,12 @@ def assess_forced_turbulent_reconnection_readiness(
             "3-D turbulent-reconnection or LV99 scaling claims."
         ),
         "history_schema": history_schema,
+        "legacy_history": legacy,
         "history_sample_count": history_sample_count,
         "terminal_time": terminal_time,
-        "reconnection_proxy_change": proxy_change,
-        "max_reconnection_proxy": max_proxy,
-        "max_abs_reconnection_rate_proxy": max_abs_rate,
+        "reconnection_proxy_change": float(np.min(proxy_changes)),
+        "max_reconnection_proxy": float(np.max(proxy)),
+        "max_abs_reconnection_rate_proxy": float(np.max(max_abs_rates)),
         "relative_energy_growth": relative_energy_growth,
         "required_summary": str(summary_path),
         "required_movies": [str(path) for path in movie_paths],
@@ -660,11 +675,8 @@ def _run_turbulence_trajectory(
     reconnecting_flux = None
     reconnecting_rate = None
     if reconnection_proxy:
-        reconnecting_flux = np.asarray(
-            [_critical_flux_separation(frame, lengths=grid.lengths) for frame in psi],
-            dtype=np.float64,
-        )
-        reconnecting_rate = np.gradient(reconnecting_flux, time)
+        reconnecting_flux = np.asarray([_sheet_fluxes(frame) for frame in psi])
+        reconnecting_rate = np.gradient(reconnecting_flux, time, axis=0)
     return TurbulenceResult(
         schema="",
         time=time,
@@ -764,7 +776,7 @@ def _write_turbulence_summary(result: TurbulenceResult, path: Path) -> Path:
         axes[0, 1].plot(
             result.time,
             np.abs(result.reconnection_rate_proxy),
-            label=r"$|\dot{\psi}_{rec}|$ proxy",
+            label=[rf"$|\dot{{\psi}}_{{rec}}|$, $j_z {sign} 0$" for sign in "><"],
         )
     axes[0, 1].set_title("Current/reconnection proxy")
     axes[0, 1].legend(frameon=False)
@@ -943,22 +955,18 @@ def _broadband_scalar_field(
     return field
 
 
-def _critical_flux_separation(
-    psi: np.ndarray,
-    *,
-    lengths: tuple[float, float],
-) -> float:
-    points = detect_flux_critical_points(
-        psi,
-        lengths=lengths,
-        max_points=12,
-        min_separation=0.35,
-    )
-    x_values = [point.psi for point in points if point.kind == "X"]
-    o_values = [point.psi for point in points if point.kind == "O"]
-    if x_values and o_values:
-        return float(abs(np.mean(o_values) - np.mean(x_values)))
-    return float(np.max(psi) - np.min(psi))
+def _sheet_fluxes(psi: np.ndarray) -> tuple[float, float]:
+    """Return the range along ``y`` of the crests ``max_x psi`` and ``max_x -psi``.
+
+    The first is for the sheet with positive current, the second for the other.
+    For one smooth ridge with one island, the range is ``psi`` at the O point
+    minus ``psi`` at the X point that bounds it, and X minus O on the second sheet.
+    With several islands it need not pair the two.
+    The field is resampled on a four times finer grid.
+    """
+    fine = resample(psi, 4 * psi.shape[0], axis=0)
+    fine = resample(fine, 4 * psi.shape[1], axis=1)
+    return float(np.ptp(np.max(fine, axis=0))), float(np.ptp(np.min(fine, axis=0)))
 
 
 def _energy_drop_and_growth(total_energy: np.ndarray) -> tuple[float, float]:

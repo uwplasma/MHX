@@ -108,9 +108,9 @@ mhx benchmark forced-turbulent-reconnection \
 The decaying case starts from a deterministic band-limited reduced-MHD state
 and gates finite fields, dissipative total energy, current-density growth, and
 high-wavenumber transfer. The forced case adds a periodic current sheet,
-broadband perturbations, weak large-scale vorticity forcing, an X/O-aware
-reconnection proxy when critical points are found, and a conservative fallback
-proxy when they are not.
+broadband perturbations and weak large-scale vorticity forcing. It gates the
+change of a reconnection proxy, the range of the flux crest along each sheet.
+It reports both sheets, and the one with the smaller change must pass.
 
 Expected files include:
 

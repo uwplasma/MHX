@@ -56,8 +56,11 @@ where the decaying case sets $F_\omega=0$ and the forced current-sheet case
 uses a weak deterministic large-scale vorticity forcing. The decaying gate
 checks finite arrays, total-energy decay, current amplification, and high-$k$
 transfer. The forced gate checks finite arrays, bounded injected energy,
-current amplification, and a reconnection proxy built from X/O critical-point
-flux separation when available, with a documented max-min flux fallback.
+current amplification, and the change of a reconnection proxy on each current
+sheet: the range along $y$ of the crest $\max_x\psi$, or $\max_x(-\psi)$ for the
+sheet with negative current. For a smooth ridge with one island this is the flux
+between its O point and the X point that bounds it; with several islands it need
+not pair the two. The sheet with the smaller change must pass.
 
 Run the validations:
 
@@ -79,7 +82,7 @@ Expected files:
 
 The readiness matrix is a validation-only claim boundary for the forced
 current-sheet replay. It requires finite histories, enough saved samples,
-minimum duration, nontrivial reconnecting-flux or reconnection-rate proxy,
+minimum duration, a nontrivial flux change or reconnection rate on each sheet,
 bounded total-energy growth, and the expected summary/movie artifacts.
 
 ![Forced turbulent reconnection readiness matrix](../_static/validation/forced_turbulent_reconnection_readiness/figures/promotion_matrix.png)

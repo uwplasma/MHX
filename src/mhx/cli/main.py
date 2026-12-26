@@ -995,14 +995,14 @@ def benchmark_forced_turbulent_reconnection_readiness_check(
         float,
         typer.Option(
             "--min-reconnection-proxy-change",
-            help="Minimum reconnecting-flux proxy range unless rate threshold passes.",
+            help="Minimum flux-proxy change of each sheet, unless its rate threshold passes.",
         ),
     ] = 1.0e-3,
     min_abs_reconnection_rate_proxy: Annotated[
         float,
         typer.Option(
             "--min-abs-reconnection-rate-proxy",
-            help="Minimum absolute reconnection-rate proxy unless flux-change threshold passes.",
+            help="Minimum absolute rate of each sheet, unless its flux-change threshold passes.",
         ),
     ] = 1.0e-6,
     max_relative_energy_growth: Annotated[
