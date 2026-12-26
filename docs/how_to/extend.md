@@ -65,8 +65,8 @@ not mutate inputs. They should be JAX-compatible and should avoid hidden global
 state.
 
 A term that damps can name its damping coefficients in a class attribute, for
-example `dissipation_coefficients = ("eta4", "nu4")`. A run with a negative one
-then has `valid = False`. Without the attribute, MHX does not judge the term.
+example `dissipation_coefficients = ("eta4", "nu4")`. `mhx.Simulation` then
+refuses a negative one. Without the attribute, MHX does not judge the term.
 
 ## Local plugin modules
 

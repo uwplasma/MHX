@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import jax
@@ -184,51 +185,72 @@ def test_traced_run_is_invalid_where_a_normal_run_raises(name) -> None:
         assert jnp.isnan(gradient)
 
 
-@pytest.mark.parametrize("name", ["resistivity", "viscosity", "bulk_viscosity"])
-def test_negative_dissipation_is_invalid(name) -> None:
-    def run(value):
-        if name == "bulk_viscosity":
-            return _orszag_tang(
-                equations="compressible",
-                shape=(8, 8, 8),
-                equilibrium=mhx.OrszagTang3DEquilibrium(),
-                **{name: value},
-            )
-        return _orszag_tang(**{name: value})
-
-    assert run(-1.0e-3).valid is False
-    energy, (valid, _) = jax.jit(_energy_and_flags(run))(-1.0e-3)
-    assert not valid
-    assert jnp.isnan(energy)
+def _run_with_term(term, name):
+    return lambda value: _orszag_tang(terms=(term(**{name: value}),))
 
 
-@pytest.mark.parametrize(
-    ("term", "name", "dissipative"),
-    [
-        (HyperResistivityTerm, "eta4", True),
-        (HyperResistivityTerm, "nu4", True),
-        (VorticityDragTerm, "rate", True),
-        (ElectronPressureTensorTerm, "chi_x", True),
-        (ElectronPressureTensorTerm, "chi_y", True),
-        (ToyHallOhmTerm, "ion_skin_depth", False),
-    ],
-)
-def test_negative_dissipation_of_a_term_is_invalid(term, name, dissipative) -> None:
-    def run(value):
-        return _orszag_tang(terms=(term(**{name: value}),))
-
-    traced = jax.jit(_energy_and_flags(run))
-    for value in (-1.0e-4, 0.0, 1.0e-4):
-        expected = value >= 0.0 or not dissipative
-        normal = run(value)
-        assert normal.valid is expected
-        assert np.isfinite(normal.diagnostics["final_total_energy"])
-        energy, (valid, _) = traced(value)
-        assert bool(valid) is expected
-        assert bool(jnp.isfinite(energy)) is expected
+def _run_3d(equations, name):
+    return lambda value: _orszag_tang(
+        equations=equations,
+        shape=(8, 8, 8),
+        equilibrium=mhx.OrszagTang3DEquilibrium(),
+        **{name: value},
+    )
 
 
-def test_a_term_without_listed_coefficients_is_not_judged() -> None:
+# Every coefficient that must be finite and not negative.
+DISSIPATION = {
+    "resistivity": lambda x: _orszag_tang(resistivity=x),
+    "viscosity": lambda x: _orszag_tang(viscosity=x),
+    "3D resistivity": _run_3d("mhd3d", "resistivity"),
+    "bulk_viscosity": _run_3d("compressible", "bulk_viscosity"),
+    "HyperResistivityTerm.eta4": _run_with_term(HyperResistivityTerm, "eta4"),
+    "HyperResistivityTerm.nu4": _run_with_term(HyperResistivityTerm, "nu4"),
+    "VorticityDragTerm.rate": _run_with_term(VorticityDragTerm, "rate"),
+    "ElectronPressureTensorTerm.chi_x": _run_with_term(ElectronPressureTensorTerm, "chi_x"),
+    "ElectronPressureTensorTerm.chi_y": _run_with_term(ElectronPressureTensorTerm, "chi_y"),
+}
+
+
+@pytest.mark.parametrize("name", DISSIPATION)
+def test_bad_dissipation_raises_or_invalidates_its_member_of_a_batch(name) -> None:
+    run = DISSIPATION[name]
+    message = re.escape(name.removeprefix("3D "))
+    bad = {-1.0e-4: "non-negative", jnp.nan: "finite", jnp.inf: "finite", -jnp.inf: "finite"}
+    for value, reason in bad.items():
+        with pytest.raises(ValueError, match=f"{message} must be {reason}, got {value}"):
+            run(value)
+    assert run(0.0).valid is True
+
+    derivative = jax.value_and_grad(_energy_and_flags(run), has_aux=True)
+    alone = jax.jit(derivative)
+    batch = jnp.array([0.0, *bad, 1.0e-4])
+    good = [True, *(False for _ in bad), True]
+    (energy, (valid, _)), gradient = jax.jit(jax.vmap(derivative))(batch)
+    assert valid.tolist() == good
+    assert jnp.isfinite(energy).tolist() == good
+    for index, value in enumerate(batch):
+        (expected, (alone_valid, _)), slope = alone(value)
+        assert bool(alone_valid) is good[index]
+        if good[index]:
+            assert float(energy[index]) == pytest.approx(float(expected), rel=1.0e-13)
+            assert float(gradient[index]) == pytest.approx(float(slope), rel=1.0e-9)
+        else:
+            assert jnp.isnan(expected)
+
+
+def test_known_bad_coefficient_raises_beside_a_traced_one() -> None:
+    def energy(viscosity, resistivity):
+        run = _orszag_tang(resistivity=resistivity, viscosity=viscosity)
+        return run.diagnostics["final_total_energy"]
+
+    assert jnp.isfinite(jax.grad(energy)(1.0e-2, 1.0e-2))
+    for transform in (jax.jit, jax.grad):
+        with pytest.raises(ValueError, match="resistivity must be non-negative, got -0.01"):
+            transform(lambda x: energy(x, -1.0e-2))(1.0e-2)
+
+
+def test_only_listed_coefficients_of_a_term_are_judged() -> None:
     @dataclass(frozen=True)
     class Growth:
         rate: float
@@ -240,8 +262,37 @@ def test_a_term_without_listed_coefficients_is_not_judged() -> None:
     class ListedGrowth(Growth):
         dissipation_coefficients = ("rate",)
 
-    assert _orszag_tang(terms=(Growth(-1.0e-3),)).valid is True
-    assert _orszag_tang(terms=(ListedGrowth(-1.0e-3),)).valid is False
+    for run in (_run_with_term(Growth, "rate"), _run_with_term(ToyHallOhmTerm, "ion_skin_depth")):
+        assert run(-1.0e-3).valid is True
+        assert jax.jit(_energy_and_flags(run))(-1.0e-3)[1][0]
+    listed = _run_with_term(ListedGrowth, "rate")
+    with pytest.raises(ValueError, match="ListedGrowth.rate must be non-negative"):
+        listed(-1.0e-3)
+    assert not jax.jit(_energy_and_flags(listed))(-1.0e-3)[1][0]
+
+
+@pytest.mark.parametrize(("window", "samples"), [((0.001, 0.002), 0), ((0.005, 0.012), 1)])
+def test_missing_growth_rate_leaves_the_energy_and_its_gradient(window, samples) -> None:
+    """The rate is None in a normal run and NaN in a traced one."""
+
+    def diagnose(resistivity, quantity):
+        settings = DiagnosticsConfig(quantities=(quantity,), mode=(1, 1), fit_time_window=window)
+        return _orszag_tang(resistivity=resistivity, diagnostics=settings)
+
+    def energy(resistivity, quantity):
+        run = diagnose(resistivity, quantity)
+        return run.diagnostics["final_total_energy"], (run.valid, run.diagnostics.get("gamma_fit"))
+
+    normal = diagnose(1.0e-2, "mode_growth").diagnostics
+    assert normal["gamma_fit"] is None
+    assert normal["fit_sample_count"] == samples
+    derivative = jax.jit(jax.value_and_grad(energy, has_aux=True), static_argnums=1)
+    (value, (valid, rate)), gradient = derivative(1.0e-2, "mode_growth")
+    assert valid
+    assert jnp.isnan(rate)
+    (plain, _), slope = derivative(1.0e-2, "energy")
+    assert float(value) == pytest.approx(float(plain), rel=1.0e-14)
+    assert float(gradient) == pytest.approx(float(slope), rel=1.0e-12)
 
 
 def test_runs_without_a_stability_estimate_do_not_flag_the_time_step() -> None:

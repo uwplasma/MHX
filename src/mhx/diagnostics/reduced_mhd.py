@@ -14,7 +14,7 @@ from typing import Any
 import jax.numpy as jnp
 from jaxtyping import Array
 
-from mhx._checks import to_host
+from mhx._checks import is_traced, to_host
 from mhx.numerics.spectral import parseval_weight, spectral_wavenumbers
 from mhx.state import ReducedMHDState, ReducedMHDTrajectory
 
@@ -443,6 +443,8 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         amplitudes,
         window=context.fit_time_window,
     )
+    # Without a fit the rate is None, or NaN in a traced run, whose outputs are arrays.
+    missing = jnp.nan if is_traced(amplitudes) else None
     return {
         "diagnostic_mode": list(context.mode),
         "fit_time_window": (
@@ -454,7 +456,7 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         "gamma_fit": (
             to_host(fit_exponential_growth(fit_times, fit_amplitudes))
             if fit_times.shape[0] > 1
-            else None
+            else missing
         ),
     }
 
