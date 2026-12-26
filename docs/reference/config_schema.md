@@ -12,8 +12,7 @@ Write a starter file with `mhx init <path>`, then run it with
 `mhx run` does for the `reduced_mhd`, `mhd3d` and `compressible` models.
 
 A key or section that MHX does not know raises an error that names the nearest
-valid key. For `periodic_double_harris`, pass `perturbation_mode = [kx, ky]`
-rather than the removed `perturbation_mode_x` / `perturbation_mode_y` keys.
+valid key. For `periodic_double_harris`, the seed is `perturbation_mode = [kx, ky]`.
 
 ## Models
 
