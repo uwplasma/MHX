@@ -23,9 +23,9 @@ result = mhx.Simulation(
 ).run()
 ```
 
-`shape[0]` must divide evenly by `device_count`. JAX compiles one SPMD
-program, and the distributed two-dimensional FFT exchanges data between
-devices at each derivative evaluation.
+`shape[0]` must divide evenly by `device_count`; in 3D runs, `shape[1]` must
+too. JAX compiles one SPMD program, and the distributed two-dimensional FFT
+exchanges data between devices at each derivative evaluation.
 
 ## Ensembles
 
