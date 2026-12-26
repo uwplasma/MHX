@@ -36,7 +36,8 @@ with the same solver (self-consistency test). Set TARGET_NPZ to a file with
 ``times`` and ``probes`` arrays (probes has 3 channels: psi, j, eta*j) to use a
 reference from disk instead.
 
-Runtime: the defaults (64 x 64, 1600 RK4 steps per forward run) take RUNTIME.
+Runtime: the defaults (64 x 64, 1600 RK4 steps per forward run) take about 10 minutes
+on 4 CPU cores and 1.2 GB of memory.
 For a quick check use NX = 24.
 Run from the repository root:
 
