@@ -13,6 +13,7 @@ from mhx.diagnostics import (
     default_diagnostics_registry,
     fit_exponential_growth,
     island_width_from_mode,
+    kinetic_energy,
     magnetic_divergence_linf,
     magnetic_energy,
     mode_amplitude,
@@ -23,6 +24,7 @@ from mhx.diagnostics import (
     trajectory_energies,
     trajectory_mode_amplitude,
 )
+from mhx.equations.arakawa_reduced_mhd import arakawa_reduced_mhd_rhs
 from mhx.equations.reduced_mhd import (
     current_density,
     poisson_bracket,
@@ -162,6 +164,56 @@ def test_half_spectrum_energy_and_gradient_match_the_full_transform(shape) -> No
     )
     assert float(half[0]) == pytest.approx(float(value), rel=1.0e-13)
     assert float(half[1]) == pytest.approx(float(gradient), rel=1.0e-12)
+
+
+@pytest.mark.parametrize(
+    ("shape", "mode"),
+    [
+        ((8, 10), (1, 2)),
+        ((8, 10), (4, 0)),
+        ((8, 10), (0, 5)),
+        ((8, 10), (4, 1)),
+        ((8, 10), (2, 5)),
+        ((8, 10), (4, 5)),
+        ((8, 11), (4, 1)),
+        ((9, 10), (1, 5)),
+        ((9, 11), (4, 5)),
+    ],
+)
+def test_energies_count_every_mode_once(shape, mode) -> None:
+    lengths = (2.0 * jnp.pi, 4.0 * jnp.pi)
+    i, j = jnp.meshgrid(*(jnp.arange(n) for n in shape), indexing="ij")
+    wave = jnp.cos(2.0 * jnp.pi * (mode[0] * i / shape[0] + mode[1] * j / shape[1]))
+    k_squared = mode[0] ** 2 + (0.5 * mode[1]) ** 2
+    mean_square = float(jnp.mean(wave**2))
+    state = ReducedMHDState(psi=wave + 3.0, omega=wave)
+    assert float(magnetic_energy(state, lengths=lengths)) == pytest.approx(
+        0.5 * k_squared * mean_square, rel=1.0e-12
+    )
+    assert float(kinetic_energy(state, lengths=lengths)) == pytest.approx(
+        0.5 * mean_square / k_squared, rel=1.0e-12
+    )
+
+
+@pytest.mark.parametrize("energy", [magnetic_energy, kinetic_energy])
+@pytest.mark.parametrize(
+    ("shape", "lengths"), [((8, 8, 8), (1.0, 1.0)), ((8, 8), (1.0,)), ((8, 8), (1.0, 1.0, 1.0))]
+)
+def test_energies_need_one_two_dimensional_state(energy, shape, lengths) -> None:
+    field = jnp.ones(shape)
+    with pytest.raises(ValueError, match="two-dimensional"):
+        energy(ReducedMHDState(psi=field, omega=field), lengths=lengths)
+
+
+@pytest.mark.parametrize("shape", [(8, 10), (8, 11), (9, 11)])
+def test_ideal_arakawa_rhs_conserves_the_energy(shape) -> None:
+    lengths = (2.0 * jnp.pi, 2.0 * jnp.pi)
+    psi, omega = jax.random.normal(jax.random.PRNGKey(0), (2, *shape))
+    state = ReducedMHDState(psi=psi, omega=omega - jnp.mean(omega))
+    params = ReducedMHDParams(resistivity=0.0, viscosity=0.0)
+    rhs = arakawa_reduced_mhd_rhs(state, params, lengths=lengths)
+    energy, rate = jax.jvp(lambda s: total_energy(s, lengths=lengths), (state,), (rhs,))
+    assert abs(float(rate)) < 1.0e-12 * float(energy)
 
 
 def test_linear_tearing_smoke_runs_and_reports_energy() -> None:
