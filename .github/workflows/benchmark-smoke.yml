@@ -44,7 +44,7 @@ jobs:
           mhx benchmark decay --outdir outputs/benchmark_smoke/resistive_decay
           mhx benchmark orszag-tang --outdir outputs/benchmark_smoke/orszag_tang --nx 16 --ny 16 --t-end 1.0 --save-every 2
           mhx benchmark decaying-turbulence --outdir outputs/benchmark_smoke/decaying_turbulence --nx 16 --ny 16 --t-end 0.5 --save-every 2
-          mhx benchmark forced-turbulent-reconnection --outdir outputs/benchmark_smoke/forced_turbulent_reconnection --nx 16 --ny 16 --t-end 0.5 --save-every 2 --seed 1
+          mhx benchmark forced-turbulent-reconnection --outdir outputs/benchmark_smoke/forced_turbulent_reconnection --nx 16 --ny 16 --t-end 4 --save-every 10 --seed 1
           python -c "from mhx.io import write_artifact_manifest; write_artifact_manifest('outputs/benchmark_smoke')"
       - name: Upload benchmark artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

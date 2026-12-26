@@ -18,9 +18,9 @@ from mhx.benchmarks import (
     write_forced_turbulent_reconnection_validation,
 )
 from mhx.benchmarks.turbulence import (
-    _critical_flux_separation,
     _high_k_fraction,
     _sample_indices,
+    _sheet_fluxes,
     _write_scalar_movie,
 )
 from mhx.cli.main import app
@@ -47,7 +47,7 @@ def test_decaying_mhd_turbulence_validation_gate() -> None:
 def test_forced_turbulent_reconnection_validation_gate() -> None:
     result = run_forced_turbulent_reconnection_validation(
         shape=(16, 16),
-        t_end=1.0,
+        t_end=4.0,
         save_every=10,
         max_relative_energy_growth=10.0,
     )
@@ -58,7 +58,8 @@ def test_forced_turbulent_reconnection_validation_gate() -> None:
     assert result.reconnection_proxy is not None
     assert result.reconnection_rate_proxy is not None
     assert np.isfinite(result.reconnection_rate_proxy).all()
-    assert result.diagnostics["reconnection_proxy_change"] > 0.0
+    changes = result.diagnostics["reconnection_proxy_change_by_sheet"]
+    assert result.diagnostics["reconnection_proxy_change"] == min(changes.values()) > 0.0
 
 
 @pytest.mark.slow
@@ -73,7 +74,7 @@ def test_turbulence_writers_and_cli(tmp_path) -> None:
     forced_manifest, forced_validation = write_forced_turbulent_reconnection_validation(
         tmp_path / "forced",
         shape=(16, 16),
-        t_end=1.0,
+        t_end=4.0,
         save_every=10,
         max_relative_energy_growth=10.0,
         movies=True,
@@ -123,7 +124,7 @@ def test_turbulence_writers_and_cli(tmp_path) -> None:
             "--ny",
             "16",
             "--t-end",
-            "1.0",
+            "4.0",
             "--save-every",
             "10",
             "--max-relative-energy-growth",
@@ -138,7 +139,7 @@ def test_forced_turbulent_reconnection_readiness_report_and_cli(tmp_path) -> Non
     write_forced_turbulent_reconnection_validation(
         run_dir,
         shape=(16, 16),
-        t_end=1.0,
+        t_end=4.0,
         save_every=10,
         max_relative_energy_growth=10.0,
         movies=True,
@@ -269,7 +270,7 @@ def test_turbulence_helper_branches(tmp_path) -> None:
     assert np.array_equal(_sample_indices(4, 10), np.arange(4))
     assert np.array_equal(_sample_indices(10, 4), np.array([0, 3, 6, 9]))
     assert _high_k_fraction(np.zeros((8, 8))) == 0.0
-    assert _critical_flux_separation(np.zeros((8, 8)), lengths=(1.0, 1.0)) == 0.0
+    assert _sheet_fluxes(np.zeros((8, 8))) == (0.0, 0.0)
 
     fields = np.linspace(0.0, 1.0, 3 * 8 * 8).reshape(3, 8, 8)
     movie_path = _write_scalar_movie(
@@ -280,3 +281,84 @@ def test_turbulence_helper_branches(tmp_path) -> None:
         max_frames=2,
     )
     assert movie_path.stat().st_size > 0
+
+
+@pytest.mark.parametrize("n", [16, 17, 32])
+def test_sheet_fluxes_are_separate_and_ignore_extra_points(n) -> None:
+    """One sheet has a large and a small island; the other sheet has none."""
+    x = 2.0 * np.pi * np.arange(n)[:, None] / n - 0.05
+    y = 2.0 * np.pi * np.arange(n)[None, :] / n - 0.03
+    island = 0.1 * np.cos(y) + 0.06 * np.sin(2.0 * y) ** 2
+    psi = np.cos(x) + island * (1.0 + np.cos(x)) / 2.0
+    y_dense = np.linspace(0.0, 2.0 * np.pi, 100001)
+    expected = np.ptp(0.1 * np.cos(y_dense) + 0.06 * np.sin(2.0 * y_dense) ** 2)
+    for flux, other in (_sheet_fluxes(psi), _sheet_fluxes(-psi)[::-1]):
+        assert abs(flux - expected) < 0.01 * expected
+        assert other < 0.01 * expected
+
+
+V1 = "mhx.validation.forced_turbulent_reconnection.v1"
+RAMP = np.linspace(0.0, 0.01, 21)
+FLAT = np.zeros(21)
+
+
+@pytest.mark.parametrize(
+    ("schema", "proxy", "rate", "supported", "nontrivial"),
+    [
+        (V1, RAMP, FLAT, True, True),
+        (V1, FLAT, RAMP, True, True),
+        (V1, FLAT, FLAT, True, False),
+        (V1, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, False),
+        (None, np.stack([RAMP, RAMP], 1), np.stack([FLAT, FLAT], 1), True, True),
+        (None, np.stack([RAMP, FLAT], 1), np.stack([FLAT, RAMP], 1), True, True),
+        (None, np.stack([RAMP, FLAT], 1), np.stack([RAMP, FLAT], 1), True, False),
+        (None, np.stack([RAMP] * 3, 1), np.stack([RAMP] * 3, 1), False, False),
+        (None, RAMP, RAMP, False, False),
+        (None, np.stack([RAMP, RAMP], 1)[:-1], np.stack([RAMP, RAMP], 1), False, False),
+        (None, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1)[:-1], False, False),
+        ("unknown", np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, True),
+    ],
+)
+def test_readiness_checks_each_sheet_and_the_history_layout(
+    tmp_path, schema, proxy, rate, supported, nontrivial
+) -> None:
+    np.savez(
+        tmp_path / "forced_turbulent_reconnection.npz",
+        schema=schema or FORCED_TURBULENT_RECONNECTION_SCHEMA,
+        time=np.arange(21.0),
+        reconnection_proxy=proxy,
+        reconnection_rate_proxy=rate,
+    )
+    assessment = assess_forced_turbulent_reconnection_readiness(tmp_path)
+    checks = assessment.validation["checks"]
+    assert checks["history_schema_supported"] is supported
+    assert checks["nontrivial_reconnection_proxy_or_rate"] is nontrivial
+    assert assessment.diagnostics["legacy_history"] is (schema == V1)
+
+
+@pytest.mark.parametrize(
+    "time",
+    [
+        np.asarray(20.0),
+        np.zeros(0),
+        np.arange(21.0)[:, None],
+        np.stack([np.arange(21.0)] * 2, 1),
+        np.arange(21.0)[::-1],
+        np.full(21, 20.0),
+        np.where(np.arange(21) == 3, np.nan, np.arange(21.0)),
+    ],
+    ids=["scalar", "empty", "column", "two_columns", "reversed", "constant", "nan"],
+)
+@pytest.mark.parametrize("schema", [V1, FORCED_TURBULENT_RECONNECTION_SCHEMA])
+def test_readiness_refuses_a_malformed_time_axis(tmp_path, schema, time) -> None:
+    values = RAMP if schema == V1 else np.stack([RAMP, RAMP], 1)
+    np.savez(
+        tmp_path / "forced_turbulent_reconnection.npz",
+        schema=schema,
+        time=time,
+        reconnection_proxy=values,
+        reconnection_rate_proxy=values,
+    )
+    assessment = assess_forced_turbulent_reconnection_readiness(tmp_path)
+    assert not assessment.promotion_ready
+    assert not assessment.validation["checks"]["history_schema_supported"]
