@@ -84,7 +84,7 @@ H_SW = 0.16  # truth H bar width
 H_SH = 0.70  # truth H bar half-length
 H_SL = 0.65  # truth H crossbar half-length
 H_ST = 0.16  # truth H crossbar thickness
-NOISE = 1.0e-3  # relative observation noise (0 disables)
+NOISE = 1.0e-3  # relative observation noise (0: none, readings then weighted as for 1e-3)
 SEED = 0  # RNG seed for the observation noise
 W_PROBE = 1.0  # weight of the probe-data term
 REG = 1.0e-3  # width prior weight
@@ -373,11 +373,13 @@ def add_noise(
     """Add Gaussian noise and return ``(obs, clean, probes_sigma)``.
 
     ``probes_sigma`` is the standard deviation of the added noise, ``noise_rel``
-    times the standard deviation of each channel.
+    times the standard deviation of each channel. Without noise it is 1e-3 times
+    that, so that the readings still outweigh the width prior; the misfit and
+    the error bars then say nothing about noise.
     """
-    if noise_rel <= 0.0:
-        return probes_clean, probes_clean, jnp.ones((3,), dtype=jnp.float64)
-    probes_sigma = noise_rel * jnp.maximum(jnp.std(probes_clean, axis=(0, 1)), 1.0e-12)
+    probes_sigma = (noise_rel or 1.0e-3) * jnp.maximum(jnp.std(probes_clean, axis=(0, 1)), 1.0e-12)
+    if noise_rel == 0.0:
+        return probes_clean, probes_clean, probes_sigma
     key = jax.random.PRNGKey(seed)
     noise = probes_sigma[None, None, :] * jax.random.normal(key, probes_clean.shape)
     return probes_clean + noise, probes_clean, probes_sigma
@@ -516,7 +518,7 @@ t0 = time.perf_counter()
 if TARGET_NPZ is not None:
     reference = np.load(TARGET_NPZ)
     probes_obs = jnp.asarray(reference["probes"], dtype=jnp.float64)
-    probes_sigma = (NOISE or 1.0) * jnp.maximum(jnp.std(probes_obs, axis=(0, 1)), 1.0e-12)
+    probes_sigma = (NOISE or 1.0e-3) * jnp.maximum(jnp.std(probes_obs, axis=(0, 1)), 1.0e-12)
     print(f"loaded reference from {TARGET_NPZ}")
 else:
     eta_true_field = build_eta_field(theta_true, mesh, lengths, det_center, ETA0, sigma_min)
