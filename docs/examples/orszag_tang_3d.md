@@ -9,14 +9,14 @@ then track its energies, a spectrum snapshot and the current on the cube faces.
 import mhx
 
 simulation = mhx.Simulation(
-    shape=(64, 64, 64),
+    shape=(80, 80, 80),
     equations="mhd3d",
     equilibrium=mhx.OrszagTang3DEquilibrium(beta=0.8),
     viscosity=5.0e-3,
     resistivity=5.0e-3,
-    dt=2.0e-3,
+    dt=4.0e-3,
     t_end=2.0,
-    save_every=100,
+    save_every=50,
 )
 
 result = simulation.run()

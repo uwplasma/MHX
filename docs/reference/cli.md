@@ -64,7 +64,7 @@ mhx benchmark forced-turbulent-reconnection-readiness-check outputs/benchmarks/f
 mhx benchmark diffusion-eigenvalue --outdir outputs/benchmarks/diffusion_eigenvalue
 mhx benchmark power-iteration --outdir outputs/benchmarks/power_iteration
 mhx benchmark arnoldi --outdir outputs/benchmarks/arnoldi
-python examples/run_orszag_tang.py --outdir outputs/examples/orszag_tang --nx 64 --ny 64 --t-end 6
+python examples/run_orszag_tang.py
 ```
 
 The equation-heavy physics gates and still figures are on

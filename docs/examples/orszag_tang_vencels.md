@@ -55,8 +55,9 @@ grid, `T_END = 30`) it takes seconds and writes `kinetic_comparison.png` and
 Fit `eta` and `nu` so the fluid energy curves match the reference with
 `examples/orszag_tang/autodiff_optimization.py`. The optimizer differentiates
 through the whole solve; each step prints the loss and the current `eta` and
-`nu`. For a quick look set `NX = 32`, `NY = 32`, `T_END = 0.2`, `SAVE_EVERY = 20`
-and `OPT_STEPS = 2` before running:
+`nu`, and the step with the smallest loss is kept. For a quick look set
+`NX = 32`, `NY = 32`, `T_END = 0.2`, `SAVE_EVERY = 20` and `OPT_STEPS = 2`
+before running:
 
 ```bash
 python examples/orszag_tang/autodiff_optimization.py
@@ -66,6 +67,6 @@ python examples/orszag_tang/autodiff_optimization.py
 
 In `vencels_kinetic_comparison.py` raise `NX`, `NY` and `T_END`; a
 high-resolution comparison used `NX = NY = 1024`, `DT = 5e-4` and `T_END = 30`.
-In `autodiff_optimization.py` the defaults are 256 x 256 and `OPT_STEPS = 15`;
+In `autodiff_optimization.py` the defaults are 64 x 64 and `OPT_STEPS = 15`;
 `T_END` must be a multiple of `DT * SAVE_EVERY`. Keep `DT` below the explicit
 diffusion limit, about `2 / (eta * 2 * (pi * N / 10)**2)`.

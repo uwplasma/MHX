@@ -5,12 +5,12 @@ name = "compressible_orszag_tang_3d"
 output_dir = "outputs/toml/compressible_orszag_tang_3d"
 
 [mesh]
-shape = [64, 64, 4]
+shape = [100, 100, 4]
 
 [time]
 t1 = 1.0
-dt = 1.0e-3
-save_every = 100
+dt = 2.0e-3
+save_every = 50
 
 [physics]
 model = "compressible"
