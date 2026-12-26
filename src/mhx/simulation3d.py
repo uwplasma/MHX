@@ -226,6 +226,25 @@ def resolved_initial_fields(
     return fields
 
 
+def slab_mesh(shape: tuple[int, int, int], device_count: int | None) -> tuple[Mesh | None, int]:
+    """Return the device mesh (``None`` on one device) and the device count of a 3D run."""
+    device_count = 1 if device_count is None else device_count
+    if device_count < 1:
+        raise ValueError(f"device_count must be at least 1, got {device_count}")
+    if device_count == 1:
+        return None, 1
+    devices = jax.devices()[:device_count]
+    if len(devices) < device_count:
+        raise ValueError(
+            f"requested device_count={device_count}, "
+            f"only {len(devices)} JAX device(s) available"
+        )
+    # The transforms split the first axis in real space and the second in spectral space.
+    if shape[0] % device_count or shape[1] % device_count:
+        raise ValueError("shape[0] and shape[1] must divide evenly by device_count")
+    return Mesh(np.asarray(devices), axis_names=("x",)), device_count
+
+
 def run_mhd3d(simulation) -> MHD3DResult:
     """Execute the 3D path for a configured :class:`mhx.Simulation`."""
     shape = simulation.shape
@@ -234,13 +253,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
         for lower, upper in zip(simulation.lower, simulation.upper, strict=True)
     )
     equilibrium = simulation.equilibrium
-    mesh: Mesh | None = None
-    device_count = simulation.device_count or 1
-    if device_count > 1:
-        devices = jax.devices()[:device_count]
-        if shape[0] % device_count:
-            raise ValueError("shape[0] must divide evenly by device_count")
-        mesh = Mesh(np.asarray(devices), axis_names=("x",))
+    mesh, device_count = slab_mesh(shape, simulation.device_count)
 
     params = MHD3DParams(
         viscosity=simulation.viscosity,
@@ -286,7 +299,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
         return state, state, None
 
     k_max = jnp.asarray(
-        [2.0 * math.pi * (n // 3) / length for n, length in zip(shape, lengths, strict=True)]
+        [2.0 * math.pi * ((n - 1) // 3) / length for n, length in zip(shape, lengths, strict=True)]
     )
 
     def stable_dt(state: MHD3DState) -> Array:

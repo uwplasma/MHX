@@ -66,6 +66,23 @@ def test_mhd3d_shape_and_equilibrium_validation() -> None:
         ).run()
 
 
+@pytest.mark.parametrize(
+    ("shape", "device_count", "message"),
+    [
+        ((9, 8, 8), 2, "divide evenly"),
+        ((8, 9, 8), 2, "divide evenly"),
+        ((8, 8, 8), jax.device_count() + 1, "available"),
+        ((8, 8, 8), 0, "at least 1"),
+        ((8, 8, 8), -2, "at least 1"),
+    ],
+)
+def test_mhd3d_rejects_an_unusable_device_count(shape, device_count, message) -> None:
+    if shape != (8, 8, 8) and jax.device_count() < 2:
+        pytest.skip("needs the multi-device conftest environment")
+    with pytest.raises(ValueError, match=message):
+        make_simulation(shape=shape, device_count=device_count).run()
+
+
 def test_reduced_mhd_rejects_three_dimensional_shapes() -> None:
     with pytest.raises(ValueError, match="two grid sizes"):
         mhx.Simulation(shape=(8, 8, 8))
@@ -86,6 +103,21 @@ def test_mhd3d_unstable_step_runs_and_is_recorded() -> None:
     assert result.diagnostics["time_step_warning"] == str(caught[0].message)
     assert np.isfinite(result.diagnostics["final_total_energy"])
     assert "time_step_warning" not in make_simulation().run().diagnostics
+
+
+def test_mhd3d_step_limit_uses_the_largest_kept_mode() -> None:
+    shape = (12, 12, 12)
+    simulation = make_simulation(shape=shape, dt=1.0, t_end=1.0)
+    k = mhd3d.wavevectors(shape, (2.0 * np.pi,) * 3)
+    mask = mhd3d.two_thirds_mask_rfft(shape)
+    v, b = (
+        np.asarray(mhd3d.to_physical(field, shape=shape))
+        for field in resolved_initial_fields(simulation, k, mask, None)
+    )
+    speed = max(np.abs(v + b).sum(0).max(), np.abs(v - b).sum(0).max())
+    limit = np.sqrt(3.0) / (float(jnp.abs(k * mask).max()) * speed)
+    with pytest.warns(RuntimeWarning, match=f"estimated stability limit {limit:.3g} at"):
+        simulation.run()
 
 
 @pytest.mark.parametrize("equations", ["mhd3d", "compressible"])

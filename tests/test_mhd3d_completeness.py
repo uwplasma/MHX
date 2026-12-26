@@ -128,17 +128,6 @@ def test_mhd3d_sharded_simulation_matches_single_device() -> None:
     )
     assert gap < 1.0e-12
 
-    with pytest.raises(ValueError, match="divide"):
-        mhx.Simulation(
-            shape=(9, 8, 8),
-            equations="mhd3d",
-            equilibrium=mhx.OrszagTang3DEquilibrium(),
-            dt=1.0e-2,
-            t_end=0.05,
-            device_count=2,
-            verbose=False,
-        ).run()
-
 
 def test_mhd3d_result_print_summary(capsys) -> None:
     result = mhx.Simulation(
