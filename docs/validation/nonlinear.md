@@ -297,11 +297,10 @@ low-mode perturbation-flux diagnostic** for periodic double-Harris validation:
 the configured seed-mode amplitude is archived separately as
 `seed_mode_reconnected_flux`, so mode transfer is visible rather than hidden.
 In the `64×64`, `t_end=30` long run below, the dominant mode is the `(2, 1)`
-seed only at `t = 0` (`1.0e-3`, where a single-mode factor of `2` previously
-gave `5.0e-4`) and switches to `k_x = 0` (`(0, ±1)`) from the next saved time
-onward, so the reported flux amplification compares two different modes (the
-seed at `t = 0` against the dominant mode later) rather than the growth of the
-seed mode itself.
+seed only at `t = 0` (amplitude `1.0e-3`) and switches to `k_x = 0` (`(0, ±1)`)
+from the next saved time onward, so the reported flux amplification compares two
+different modes (the seed at `t = 0` against the dominant mode later) rather
+than the growth of the seed mode itself.
 The committed `64×64`, `t_end=30` evidence bundle gives
 `gamma_early = 0.118`, early amplification `5.27×`, maximum amplification
 `7.89×`, and zero measured total-energy increase. The result is stronger than
