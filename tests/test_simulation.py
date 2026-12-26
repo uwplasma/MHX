@@ -145,6 +145,11 @@ def test_simulation_ensemble_validates_configuration(monkeypatch) -> None:
             integrator="backward_euler",
             verbose=False,
         ).run_ensemble((equilibrium,))
+    for count in (0, -1):
+        with pytest.raises(ValueError, match="at least 1"):
+            mhx.Simulation(
+                shape=(8, 8), dt=0.001, t_end=0.002, device_count=count, verbose=False
+            ).run_ensemble((equilibrium,))
 
     monkeypatch.setattr(jax, "process_count", lambda: 2)
     monkeypatch.setattr(jax, "device_count", lambda: 2)

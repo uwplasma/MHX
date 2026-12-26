@@ -182,7 +182,9 @@ def run_ensemble(
     if not cases:
         raise ValueError("equilibria must contain at least one case")
 
-    device_count = simulation.device_count or 1
+    device_count = 1 if simulation.device_count is None else simulation.device_count
+    if device_count < 1:
+        raise ValueError("device_count must be at least 1")
     if len(cases) % device_count:
         raise ValueError("ensemble size must be divisible by device_count")
     if jax.process_count() > 1 and device_count != jax.device_count():
