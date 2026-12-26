@@ -32,7 +32,8 @@ def test_compressible_run_reports_plots_and_saves(tmp_path, capsys) -> None:
 
     assert result.trajectory.times.shape[0] == 5
     assert result.diagnostics["final_density_relative_spread"] > 0.0
-    scale = float(np.max(np.abs(np.asarray(result.final_state.b_hat))))
+    points = np.prod(result.config["shape"])
+    scale = float(np.max(np.abs(np.asarray(result.final_state.b_hat)))) / points
     assert result.diagnostics["final_magnetic_divergence_linf"] < 1.0e-10 * scale
     assert result.final_time == pytest.approx(0.05)
 
