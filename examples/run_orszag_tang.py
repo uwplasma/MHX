@@ -17,13 +17,13 @@ from mhx.runtime import configure_jax
 
 # --- Input parameters ------------------------------------------------------
 OUTDIR = Path("outputs/examples/orszag_tang")
-NX = 64  # grid points in x
-NY = 64  # grid points in y
+NX = 96  # grid points in x
+NY = 96  # grid points in y
 RESISTIVITY = 1.0e-2  # magnetic diffusivity eta
 VISCOSITY = 1.0e-2  # kinematic viscosity nu
-DT = 5.0e-3  # time step
+DT = 1.0e-2  # time step
 T_END = 6.0  # end time
-SAVE_EVERY = 40  # steps between saved states
+SAVE_EVERY = 20  # steps between saved states
 MOVIES = True  # write GIFs of the flux, current and vorticity
 
 # --- Run -------------------------------------------------------------------
