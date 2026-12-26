@@ -17,7 +17,7 @@ the same ensemble API after JAX connects processes launched by Slurm or Open
 MPI. `08_gradient.py` differentiates a solve with respect to resistivity and
 proves the gradient against central differences under float64.
 `09_orszag_tang_3d.py` runs full 3D incompressible MHD through the same
-five steps, at a size a laptop finishes in under a minute.
+five steps, at a size a laptop finishes in about two minutes.
 `10_compressible_orszag_tang.py` runs the subsonic compressible model in a
 thin box, watching density structure form at Mach near 0.3.
 `11_turbulence_3d.py` drives forced 3D turbulence with white-noise forcing and

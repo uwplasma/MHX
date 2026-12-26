@@ -4,7 +4,7 @@ name = "orszag_tang_2d"
 output_dir = "outputs/toml/orszag_tang_2d"
 
 [mesh]
-shape = [128, 128]
+shape = [256, 256]
 
 [time]
 t1 = 3.0
