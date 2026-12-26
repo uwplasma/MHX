@@ -311,12 +311,17 @@ For the current 2D reduced-MHD state variables $\psi$ and $\omega=\nabla^2\phi$,
 MHX computes
 
 $$
-E_B = \frac{1}{2}\langle |\nabla\psi|^2\rangle,
+E_B = \frac{1}{2}\langle \psi j_z\rangle,
 \qquad
-E_K = \frac{1}{2}\langle |\nabla\phi|^2\rangle,
+E_K = -\frac{1}{2}\langle \phi\,\omega\rangle,
 \qquad
-E = E_B + E_K.
+E = E_B + E_K,
 $$
+
+where the domain means of $\psi$ and $\omega$ do not count. In the continuum
+these are $\frac{1}{2}\langle |\nabla\psi|^2\rangle$ and
+$\frac{1}{2}\langle |\nabla\phi|^2\rangle$. Squares of sampled gradients miss the
+highest mode of an even grid.
 
 The trajectory diagnostic reports final magnetic/kinetic energy and initial/final
 total energy. The benchmark validation report uses these fields to gate

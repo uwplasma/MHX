@@ -14,8 +14,7 @@ from typing import Any
 import jax.numpy as jnp
 from jaxtyping import Array
 
-from mhx.equations.reduced_mhd import stream_function
-from mhx.numerics.spectral import gradient, spectral_wavenumbers
+from mhx.numerics.spectral import parseval_weight, spectral_wavenumbers
 from mhx.state import ReducedMHDState, ReducedMHDTrajectory
 
 DIAGNOSTICS_ENTRY_POINT_GROUP = "mhx.diagnostics"
@@ -112,17 +111,42 @@ class DiagnosticsRegistry:
         return figures
 
 
+def _mode_energy(field: Array, *, lengths: tuple[float, float], power: int) -> Array:
+    """Return ``0.5 <sum_k (k^2)^power |field_k|^2>`` without the mean.
+
+    The sum counts the highest mode of an even grid with its ``k^2``, as the
+    Laplacian of the equations does. A first derivative of that mode is zero, so
+    squared gradients would leave it out.
+    """
+    field = jnp.asarray(field)
+    if field.ndim != 2 or len(lengths) != 2:
+        raise ValueError(
+            f"expected a two-dimensional field and 2 lengths, got {field.ndim} and {len(lengths)}"
+        )
+    kx = spectral_wavenumbers(field.shape[0], lengths[0])[:, None]
+    ky = spectral_wavenumbers(field.shape[1], lengths[1])[: field.shape[1] // 2 + 1]
+    k_squared = (kx**2 + ky**2).at[0, 0].set(1.0)
+    weight = (parseval_weight(field.shape) * k_squared**power).at[0, 0].set(0.0)
+    modes = jnp.fft.rfft2(field, norm="forward")
+    return 0.5 * jnp.sum(weight * (modes.real**2 + modes.imag**2))
+
+
 def magnetic_energy(state: ReducedMHDState, *, lengths: tuple[float, float]) -> Array:
-    r"""Return mean magnetic perturbation energy ``0.5 <|∇ψ|²>``."""
-    grad_psi = gradient(state.psi, lengths=lengths)
-    return 0.5 * sum(jnp.mean(component**2) for component in grad_psi)
+    r"""Return mean magnetic perturbation energy ``0.5 <ψ j_z>``, without the mean of ψ.
+
+    The continuum form is ``0.5 <|∇ψ|²>``. Sampled gradients miss the highest
+    mode of an even grid.
+    """
+    return _mode_energy(state.psi, lengths=lengths, power=1)
 
 
 def kinetic_energy(state: ReducedMHDState, *, lengths: tuple[float, float]) -> Array:
-    r"""Return mean kinetic energy ``0.5 <|∇φ|²>``."""
-    phi = stream_function(state.omega, lengths=lengths)
-    grad_phi = gradient(phi, lengths=lengths)
-    return 0.5 * sum(jnp.mean(component**2) for component in grad_phi)
+    r"""Return mean kinetic energy ``-0.5 <φ ω>``, without the mean of ω.
+
+    The continuum form is ``0.5 <|∇φ|²>``. Sampled gradients miss the highest
+    mode of an even grid.
+    """
+    return _mode_energy(state.omega, lengths=lengths, power=-1)
 
 
 def total_energy(state: ReducedMHDState, *, lengths: tuple[float, float]) -> Array:
