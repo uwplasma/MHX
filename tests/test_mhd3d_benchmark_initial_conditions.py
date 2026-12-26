@@ -56,8 +56,8 @@ def test_taylor_green_a_and_c_start_in_equipartition(equilibrium) -> None:
     values = mhd3d.energies(state, shape=shape)
     assert abs(float(values["kinetic"]) - 0.125) < 1.0e-12
     assert abs(float(values["magnetic"]) - 0.125) < 1.0e-12
-    assert float(mhd3d.divergence_linf(state.v_hat, k)) < 1.0e-10
-    assert float(mhd3d.divergence_linf(state.b_hat, k)) < 1.0e-10
+    assert float(mhd3d.divergence_linf(state.v_hat, k, shape=shape)) < 1.0e-14
+    assert float(mhd3d.divergence_linf(state.b_hat, k, shape=shape)) < 1.0e-14
     assert abs(float(values["cross_helicity"])) < 1.0e-12
     assert abs(float(mhd3d.magnetic_helicity(state, shape=shape, k=k))) < 1.0e-12
 
