@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -608,15 +608,24 @@ class Simulation:
             )
         return result
 
+    def _dissipation_coefficients(self) -> list[tuple[str, Any]]:
+        """Names and values of all coefficients that must not be negative.
+
+        These are the three of the simulation and those that a physics term lists in
+        its ``dissipation_coefficients``.
+        """
+        names = ("resistivity", "viscosity", "bulk_viscosity")
+        named = [(name, getattr(self, name)) for name in names]
+        for term in self.terms:
+            for name in getattr(term, "dissipation_coefficients", ()):
+                named.append((f"{type(term).__name__}.{name}", getattr(term, name)))
+        return named
+
     def _inputs_are_valid(self) -> bool | jax.Array:
         """Whether the box is positive and no dissipation coefficient is negative."""
-        coefficients = [self.resistivity, self.viscosity, self.bulk_viscosity]
-        for term in self.terms:
-            names = getattr(term, "dissipation_coefficients", ())
-            coefficients.extend(getattr(term, name) for name in names)
         valid = jnp.all(jnp.asarray(self.upper) > jnp.asarray(self.lower))
-        for coefficient in coefficients:
-            valid = valid & jnp.all(jnp.asarray(coefficient) >= 0.0)
+        for _, value in self._dissipation_coefficients():
+            valid = valid & jnp.all(jnp.asarray(value) >= 0.0)
         return to_host(valid, bool)
 
     def _diffusive_dt(self) -> float | jax.Array:
