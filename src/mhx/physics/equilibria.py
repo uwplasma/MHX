@@ -28,7 +28,7 @@ class EquilibriumMetadata:
 
     name: str
     description: str
-    parameters: dict[str, float]
+    parameters: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -279,22 +279,17 @@ def _equilibrium_description(equilibrium: Any) -> str:
     return lines[0].strip() if lines else type(equilibrium).__name__
 
 
-def _equilibrium_parameters(equilibrium: Equilibrium) -> dict[str, float]:
-    if isinstance(equilibrium, CosineTearingEquilibrium):
-        return {"perturbation_amplitude": equilibrium.perturbation_amplitude}
-    if isinstance(equilibrium, PeriodicDoubleHarrisEquilibrium):
-        return {
-            "width": equilibrium.width,
-            "amplitude": equilibrium.amplitude,
-            "perturbation_amplitude": equilibrium.perturbation_amplitude,
-            "perturbation_mode_x": float(equilibrium.perturbation_mode[0]),
-            "perturbation_mode_y": float(equilibrium.perturbation_mode[1]),
-        }
+def _equilibrium_parameters(equilibrium: Equilibrium) -> dict[str, Any]:
     if is_dataclass(equilibrium):
-        return {
-            item.name: float(getattr(equilibrium, item.name))
-            for item in fields(equilibrium)
-            if isinstance(getattr(equilibrium, item.name), (int, float))
-            and not isinstance(getattr(equilibrium, item.name), bool)
-        }
+        result: dict[str, Any] = {}
+        for item in fields(equilibrium):
+            value = getattr(equilibrium, item.name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                result[item.name] = float(value)
+            elif isinstance(value, tuple) and all(
+                isinstance(entry, (int, float)) and not isinstance(entry, bool)
+                for entry in value
+            ):
+                result[item.name] = list(value)
+        return result
     return {}

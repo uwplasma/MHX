@@ -129,6 +129,19 @@ def test_unknown_equilibrium_parameters_raise(name) -> None:
         build_equilibrium(name, {"widht": 0.1})
 
 
+def test_advertised_equilibrium_parameters_are_accepted_by_factories() -> None:
+    registry = default_equilibrium_registry()
+    metadata = {item.name: item for item in registry.metadata()}
+    for name, item in metadata.items():
+        assert build_equilibrium(name, item.parameters) is not None
+    harris_params = metadata["periodic_double_harris"].parameters
+    assert harris_params["perturbation_mode"] == [0, 1]
+    assert "perturbation_mode_x" not in harris_params
+    assert "perturbation_mode_y" not in harris_params
+
+
 def test_single_mode_refuses_a_mode_along_y() -> None:
     with pytest.raises(ValueError, match="mode_y must be 0"):
         build_equilibrium("single_mode_3d", {"mode": [1, 2, 1]})
+    with pytest.raises(ValueError, match="mode must have 3 entries"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 0]})
