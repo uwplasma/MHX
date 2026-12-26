@@ -692,7 +692,7 @@ def run_periodic_current_sheet_nonlinear_bridge_validation(
 
 def run_periodic_double_harris_nonlinear_growth_validation(
     *,
-    shape: tuple[int, int] = (32, 6),
+    shape: tuple[int, int] = (48, 6),
     width: float = 0.4,
     amplitude: float = 1.0,
     resistivity: float = 5.0e-3,
@@ -1494,7 +1494,7 @@ def run_periodic_double_harris_convergence_validation(
 
 def run_periodic_double_harris_parameter_sweep_validation(
     *,
-    shape: tuple[int, int] = (16, 16),
+    shape: tuple[int, int] = (32, 32),
     sweep_axis: str = "width",
     modes: tuple[tuple[int, int], ...] = ((2, 1), (2, 2), (4, 1)),
     widths: tuple[float, ...] = (0.35, 0.4, 0.45),
@@ -2795,7 +2795,6 @@ def _trajectory_reconnection_histories(
             np.asarray(perturbed_state.psi),
             lengths=lengths,
             max_points=32,
-            refine=False,
         )
         x_point_count.append(sum(point.kind == "X" for point in points))
         o_point_count.append(sum(point.kind == "O" for point in points))
@@ -3047,7 +3046,7 @@ def _write_double_harris_parameter_sweep_figure(
     )
     axes[0, 1].set_title("response amplification")
     axes[0, 1].set_yscale("log")
-    axes[0, 1].legend(fontsize="small")
+    axes[0, 1].legend(fontsize="small", loc="center right", bbox_to_anchor=(1.0, 0.28))
     axes[0, 1].grid(True, alpha=0.3)
 
     axes[1, 0].plot(

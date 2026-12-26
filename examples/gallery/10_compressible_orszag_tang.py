@@ -1,6 +1,6 @@
 """Run a subsonic compressible Orszag--Tang vortex in a thin 3D box.
 
-Evolves a 64 x 64 x 4 compressible MHD Orszag--Tang vortex (Mach near 0.3) to t = 1
+Evolves a 100 x 100 x 4 compressible MHD Orszag--Tang vortex (Mach near 0.3) to t = 1
 and writes a summary figure and the saved fields to OUTDIR. Takes about a minute on a
 CPU; raise SHAPE and T_END for a larger run. Run from the repository root:
 
@@ -13,15 +13,15 @@ import mhx
 
 # --- Input parameters ------------------------------------------------------
 OUTDIR = Path("outputs/gallery/compressible_orszag_tang")
-SHAPE = (64, 64, 4)  # grid points per side
+SHAPE = (100, 100, 4)  # grid points per side
 BETA = 0.8
 SOUND_SPEED = 5.0
 VISCOSITY = 5.0e-3
 BULK_VISCOSITY = 5.0e-3
 RESISTIVITY = 5.0e-3
-DT = 1.0e-3  # time step
+DT = 2.0e-3  # time step
 T_END = 1.0  # end time
-SAVE_EVERY = 100  # steps between saved frames
+SAVE_EVERY = 50  # steps between saved frames
 
 # --- Run -------------------------------------------------------------------
 print("Running compressible Orszag--Tang (progress is printed during the run)...", flush=True)
