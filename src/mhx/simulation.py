@@ -58,12 +58,13 @@ class SimulationResult:
     The full saved field history is available through :attr:`trajectory`.
 
     ``valid`` is false when backward Euler did not converge. Inside ``jax.grad`` or
-    ``jax.jit`` nothing can raise, so it is also false there where a normal run raises,
-    for example for a negative, NaN or infinite dissipation coefficient; the fields and
-    energies are then NaN. ``unstable_dt`` is true when the time step was above the
-    stability estimate. It does not make a run invalid, but finite results can then be
-    wrong. False means only that no warning was triggered: backward Euler and the
-    compressible model have no estimate, and the 2D estimate leaves out physics terms.
+    ``jax.jit`` a traced input cannot raise, so it is also false there where a normal
+    run raises, for example for a negative, NaN or infinite dissipation coefficient; the
+    fields and energies are then NaN. ``unstable_dt`` is true when the time step was
+    above the stability estimate. It does not make a run invalid, but finite results can
+    then be wrong. False means only that no warning was triggered: backward Euler and
+    the compressible model have no estimate, and the 2D estimate leaves out physics
+    terms.
     """
 
     trajectory: ReducedMHDTrajectory
@@ -418,11 +419,15 @@ class Simulation:
 
         The run works inside ``jax.grad`` and ``jax.jit``, for example with a traced
         ``resistivity`` or ``upper``. It then prints nothing and the timings are NaN.
-        Where a normal run raises, or backward Euler does not converge, ``valid`` is
-        false and the fields and energies are NaN. Their derivatives are NaN or zero:
-        discard them whenever ``valid`` is false. An unstable time step cannot warn
-        there: check ``unstable_dt``, which is always false for backward Euler and the
-        compressible model because they have no stability estimate.
+        Return arrays and flags from a jitted function, not the result object. A known
+        bad input still raises. Where a traced one would raise in a normal run, or
+        backward Euler does not converge, ``valid`` is false and the fields and energies
+        are NaN. Their derivatives are NaN or zero: discard them whenever ``valid`` is
+        false. Members of a batch are independent when each is differentiated by itself.
+        For an input shared by the batch, take the gradient per member, drop the invalid
+        ones, then sum. An unstable time step cannot warn there: check ``unstable_dt``,
+        which is always false for backward Euler and the compressible model because they
+        have no stability estimate.
         """
         if self.equations == "mhd3d":
             from mhx.simulation3d import run_mhd3d

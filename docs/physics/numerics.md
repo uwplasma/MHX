@@ -270,13 +270,48 @@ The box length and the time step are parameters like any other. For the box,
 build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
 a traced value, so keep both positive.
 
-`mhx.Simulation.run` differentiates too, except in `dt` and `t_end`. A traced
-run cannot raise or warn, so check two fields of its result. `valid` is false
-where a normal run raises, for example for a negative, NaN or infinite
-dissipation coefficient; discard its values and derivatives. `unstable_dt` is true when the time step was
-above the stability estimate. False means only that no warning was triggered:
-backward Euler and the compressible model have no estimate, and the 2D estimate
-leaves out physics terms.
+`mhx.Simulation.run` differentiates too, except in `dt` and `t_end`. Return
+arrays and flags from a jitted function; the result object itself raises a
+`TypeError` there. A known bad input still raises. A traced one cannot, so
+check two fields of the result:
+
+- `valid` is false where a normal run raises, for example for a negative, NaN
+  or infinite dissipation coefficient, and when backward Euler does not
+  converge. Discard the values and derivatives.
+- `unstable_dt` is true when the time step was above the stability estimate.
+  False means only that no warning was triggered: backward Euler and the
+  compressible model have no estimate, and the 2D estimate leaves out physics
+  terms.
+
+Members of a batch are independent when each one is differentiated by
+itself. For an input that the whole batch shares, take the gradient per
+member, drop those that are not valid, then sum. The gradient of a sum over
+the batch is NaN if one member is invalid, even when `jnp.where` drops its
+value.
+
+```python
+import mhx
+from mhx.physics.equilibria import OrszagTangEquilibrium
+
+
+def energy(resistivity, viscosity):
+    run = mhx.Simulation(
+        shape=(16, 16),
+        equilibrium=OrszagTangEquilibrium(),
+        resistivity=resistivity,
+        viscosity=viscosity,
+        dt=1e-2,
+        t_end=0.1,
+    ).run()
+    return run.diagnostics["final_total_energy"], run.valid
+
+
+per_member = jax.vmap(
+    jax.value_and_grad(energy, argnums=1, has_aux=True), in_axes=(0, None)
+)
+(energies, valid), gradients = jax.jit(per_member)(jnp.array([0.01, -0.01]), 0.02)
+gradient = jnp.where(valid, gradients, 0.0).sum()
+```
 
 ### Validate every gradient
 
