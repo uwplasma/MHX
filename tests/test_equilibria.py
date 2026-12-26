@@ -121,3 +121,14 @@ def test_orszag_tang_fills_any_periodic_box(lengths) -> None:
 
     assert float(magnetic_energy(state, lengths=lengths)) == pytest.approx(0.5, rel=1.0e-6)
     assert float(kinetic_energy(state, lengths=lengths)) == pytest.approx(0.5, rel=1.0e-6)
+
+
+@pytest.mark.parametrize("name", ["cosine_tearing", "periodic_double_harris", "zero"])
+def test_unknown_equilibrium_parameters_raise(name) -> None:
+    with pytest.raises(ValueError, match="unknown parameters.*widht"):
+        build_equilibrium(name, {"widht": 0.1})
+
+
+def test_single_mode_refuses_a_mode_along_y() -> None:
+    with pytest.raises(ValueError, match="mode_y must be 0"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 2, 1]})

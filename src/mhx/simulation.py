@@ -273,7 +273,7 @@ class Simulation:
                 object.__setattr__(self, "integrator", "if_rk3")
             if self.integrator not in ("if_rk3", "etdrk4"):
                 raise ValueError("3D integrator must be 'if_rk3' or 'etdrk4'")
-            if len(self.lower) == 2:
+            if len(self.lower) == len(self.upper) == 2:
                 object.__setattr__(self, "lower", (*self.lower, 0.0))
                 object.__setattr__(self, "upper", (*self.upper, 2.0 * math.pi))
             self._validate_time_settings()
@@ -351,6 +351,23 @@ class Simulation:
 
     def _validate_time_settings(self) -> None:
         """Checks shared by the 2D and 3D paths."""
+        if not len(self.lower) == len(self.upper) == len(self.shape):
+            raise ValueError("lower, upper and shape must have the same length")
+        for low, high in zip(self.lower, self.upper, strict=True):
+            length = high - low
+            # A traced value has no sign yet, so that the box stays differentiable.
+            if not isinstance(length, jax.core.Tracer):
+                if not (np.isfinite(low) and np.isfinite(high) and np.isfinite(length)):
+                    raise ValueError("lower and upper must be finite")
+                if length <= 0.0:
+                    raise ValueError("upper must exceed lower in every direction")
+        for name in ("resistivity", "viscosity", "bulk_viscosity"):
+            value = getattr(self, name)
+            if not isinstance(value, jax.core.Tracer):
+                if not np.isfinite(value):
+                    raise ValueError(f"{name} must be finite")
+                if value < 0.0:
+                    raise ValueError(f"{name} must be non-negative")
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
         if self.t_end <= 0.0:
