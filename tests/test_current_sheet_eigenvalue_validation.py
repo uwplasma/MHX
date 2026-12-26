@@ -650,7 +650,7 @@ def test_write_periodic_double_harris_nonlinear_growth_artifacts_and_cli(tmp_pat
     assert history["schema"] == PERIODIC_DOUBLE_HARRIS_NONLINEAR_GROWTH_SCHEMA
     assert history["time"].shape == history["perturbation_norm"].shape
     assert history["growth_factor"] > 2.0
-    assert history["base_initial_psi"].shape == (32, 6)
+    assert history["base_initial_psi"].shape == (48, 6)
     assert (
         tmp_path / "figures" / "periodic_double_harris_nonlinear_growth.png"
     ).stat().st_size > 0

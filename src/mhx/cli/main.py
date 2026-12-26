@@ -543,7 +543,7 @@ def benchmark_linear_tearing_dispersion(
     grid_points: Annotated[
         int,
         typer.Option("--grid-points", help="Interior grid count for each wavenumber sample."),
-    ] = 448,
+    ] = 576,
     wavenumber: Annotated[
         str,
         typer.Option(
@@ -576,7 +576,7 @@ def benchmark_linear_tearing_layer(
     grid_points: Annotated[
         int,
         typer.Option("--grid-points", help="Interior grid count for each S sample."),
-    ] = 256,
+    ] = 384,
     lundquist: Annotated[
         str,
         typer.Option("--lundquist", help="Comma-separated Lundquist-number samples."),
@@ -606,7 +606,7 @@ def benchmark_linear_tearing_timedomain(
     grid_points: Annotated[
         int,
         typer.Option("--grid-points", help="Interior grid count for the eigenmode replay."),
-    ] = 192,
+    ] = 256,
     dt: Annotated[
         float,
         typer.Option("--dt", help="RK4 time step for the linear replay."),
@@ -782,7 +782,7 @@ def benchmark_double_harris_growth(
             help="Output directory for unstable double-Harris nonlinear-growth artifacts.",
         ),
     ] = Path("outputs/benchmarks/periodic_double_harris_nonlinear_growth"),
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 32,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 48,
     ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 6,
     width: Annotated[float, typer.Option("--width", help="Current-sheet half-width proxy.")] = 0.4,
     eta: Annotated[float, typer.Option("--eta", help="Resistivity.")] = 5.0e-3,
@@ -817,8 +817,8 @@ def benchmark_orszag_tang(
             help="Output directory for reduced-MHD Orszag-Tang nonlinear artifacts.",
         ),
     ] = Path("outputs/benchmarks/orszag_tang_vortex"),
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 24,
-    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 24,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 48,
+    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 48,
     eta: Annotated[float, typer.Option("--eta", help="Resistivity.")] = 1.0e-2,
     nu: Annotated[float, typer.Option("--nu", help="Viscosity.")] = 1.0e-2,
     dt: Annotated[float, typer.Option("--dt", help="RK4 time step.")] = 5.0e-3,
@@ -855,8 +855,8 @@ def benchmark_decaying_turbulence(
             help="Output directory for decaying reduced-MHD turbulence artifacts.",
         ),
     ] = Path("outputs/benchmarks/decaying_mhd_turbulence"),
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 32,
-    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 32,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 48,
+    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 48,
     eta: Annotated[float, typer.Option("--eta", help="Resistivity.")] = 2.0e-2,
     nu: Annotated[float, typer.Option("--nu", help="Viscosity.")] = 2.0e-2,
     dt: Annotated[float, typer.Option("--dt", help="RK4 time step.")] = 1.0e-2,
@@ -895,8 +895,8 @@ def benchmark_forced_turbulent_reconnection(
             help="Output directory for forced turbulent reconnection artifacts.",
         ),
     ] = Path("outputs/benchmarks/forced_turbulent_reconnection"),
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 32,
-    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 32,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 64,
+    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 64,
     width: Annotated[float, typer.Option("--width", help="Current-sheet half-width.")] = 0.32,
     eta: Annotated[float, typer.Option("--eta", help="Resistivity.")] = 1.5e-3,
     nu: Annotated[float, typer.Option("--nu", help="Viscosity.")] = 1.5e-3,
@@ -995,16 +995,16 @@ def benchmark_forced_turbulent_reconnection_readiness_check(
         float,
         typer.Option(
             "--min-reconnection-proxy-change",
-            help="Minimum flux-proxy change of each sheet, unless its rate threshold passes.",
+            help="Minimum flux-proxy change of each recorded flux.",
         ),
     ] = 1.0e-3,
     min_abs_reconnection_rate_proxy: Annotated[
         float,
         typer.Option(
             "--min-abs-reconnection-rate-proxy",
-            help="Minimum absolute rate of each sheet, unless its flux-change threshold passes.",
+            help="Minimum peak absolute rate of each recorded flux.",
         ),
-    ] = 1.0e-6,
+    ] = 1.0e-4,
     max_relative_energy_growth: Annotated[
         float,
         typer.Option(
@@ -1266,8 +1266,8 @@ def benchmark_double_harris_parameter_sweep(
             help="Optional comma-separated viscosities matching --etas; defaults to Pm=1.",
         ),
     ] = None,
-    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 16,
-    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 16,
+    nx: Annotated[int, typer.Option("--nx", help="Grid points in x.")] = 32,
+    ny: Annotated[int, typer.Option("--ny", help="Grid points in y.")] = 32,
     width: Annotated[
         float,
         typer.Option("--width", help="Baseline current-sheet half-width proxy."),
