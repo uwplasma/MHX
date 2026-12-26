@@ -82,8 +82,10 @@ Expected files:
 
 The readiness matrix is a validation-only claim boundary for the forced
 current-sheet replay. It requires finite histories, enough saved samples,
-minimum duration, a nontrivial flux change or reconnection rate on each sheet,
-bounded total-energy growth, and the expected summary/movie artifacts.
+minimum duration, a flux change of at least $10^{-3}$ and a peak reconnection
+rate of at least $10^{-4}$ on each sheet, bounded total-energy growth, and the
+expected summary/movie artifacts. A version 1 history has one flux for both
+sheets, so there the two limits apply to that flux only.
 
 ![Forced turbulent reconnection readiness matrix](../_static/validation/forced_turbulent_reconnection_readiness/figures/promotion_matrix.png)
 
