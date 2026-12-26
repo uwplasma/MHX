@@ -4,10 +4,10 @@ Differentiates the incompressible reduced-MHD Orszag--Tang run end to end (rever
 mode, with checkpointed RK4 blocks) and minimizes the squared difference between
 the simulated magnetic and kinetic-plus-dissipated energy changes and the Vencels
 kinetic reference curves with a hand-written Adam update of (eta, nu). It then
-re-runs the optimized parameters and writes the fluid-versus-kinetic figure. The
-default 256 x 256 run takes several minutes on a laptop CPU; lower NX and NY for
-a quick look, raise T_END and OPT_STEPS for a better fit (T_END must be a multiple
-of DT * SAVE_EVERY). Run from the repository root:
+re-runs the parameters of the step with the smallest loss and writes the
+fluid-versus-kinetic figure. The default 64 x 64 run takes one to three minutes on a laptop
+CPU; lower NX and NY for a quick look, raise T_END and OPT_STEPS for a better fit
+(T_END must be a multiple of DT * SAVE_EVERY). Run from the repository root:
 
     python examples/orszag_tang/autodiff_optimization.py
 """
@@ -40,8 +40,8 @@ jax.config.update("jax_enable_x64", True)
 
 # --- Input parameters ------------------------------------------------------
 OUTDIR = Path("outputs/examples/orszag_tang_opt")
-NX = 256  # grid points in x
-NY = 256  # grid points in y
+NX = 64  # grid points in x
+NY = 64  # grid points in y
 DOMAIN_SIZE = 10.0  # box side (also the Alfven time t_A)
 DT = 0.001  # time step
 T_END = 2.0  # end time; must be an integer multiple of DT * SAVE_EVERY
@@ -188,11 +188,9 @@ for step in range(1, OPT_STEPS + 1):
           f"| Time: {t1 - t0:.4f}s", flush=True)
     history.append((step, float(loss_val), eta, nu))
 
-final_eta = float(jnp.maximum(theta[0], 5e-4))
-final_nu = float(jnp.maximum(theta[1], 5e-4))
-
-# Re-run with the optimized parameters.
-print("\nRe-running with the optimized parameters ...", flush=True)
+# Re-run the step with the smallest loss, which need not be the last one.
+best_step, best_loss, final_eta, final_nu = min(history, key=lambda entry: entry[1])
+print(f"\nRe-running step {best_step} (smallest loss, {best_loss:.6e}) ...", flush=True)
 result = run_orszag_tang(
     shape=(NX, NY),
     resistivity=final_eta,
