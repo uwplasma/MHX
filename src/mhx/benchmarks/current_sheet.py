@@ -1126,11 +1126,11 @@ def run_periodic_double_harris_seeded_long_run_validation(
         "max_growth_factor": max_growth_factor,
         "magnetic_shear_proxy": magnetic_shear,
         "reconnected_flux_proxy": (
-            "2 max|FFT(delta psi)_(m,n)| over low nonzero modes, where "
-            "delta psi is seeded minus base flux"
+            "sum over (+-m, +-n) of |FFT(delta psi)| at the dominant low nonzero mode, "
+            "where delta psi is seeded minus base flux"
         ),
         "seed_mode_reconnected_flux_proxy": (
-            "2|FFT(delta psi)_(m,n)| at the configured perturbation mode"
+            "sum over (+-m, +-n) of |FFT(delta psi)| at the configured perturbation mode"
         ),
         "rutherford_island_width_proxy": (
             "W=4 sqrt(|psi_1|/|B_y'|) with |B_y'| approximated by |A|/a "
@@ -1496,7 +1496,7 @@ def run_periodic_double_harris_parameter_sweep_validation(
     *,
     shape: tuple[int, int] = (32, 32),
     sweep_axis: str = "width",
-    modes: tuple[tuple[int, int], ...] = ((2, 1), (2, 2), (4, 1)),
+    modes: tuple[tuple[int, int], ...] = ((2, 1), (4, 1), (6, 1)),
     widths: tuple[float, ...] = (0.35, 0.4, 0.45),
     resistivities: tuple[float, ...] = (4.0e-3, 5.0e-3, 6.0e-3),
     viscosity_values: tuple[float, ...] | None = None,
@@ -2827,10 +2827,9 @@ def _dominant_low_mode_flux_amplitude(psi: np.ndarray) -> tuple[float, tuple[int
     low_coefficients = np.where(low_mode_mask, coefficients, 0.0)
     flat_index = int(np.argmax(low_coefficients))
     index = np.unravel_index(flat_index, values.shape)
-    return (
-        float(2.0 * low_coefficients[index]),
-        (int(mode_x[index[0]]), int(mode_y[index[1]])),
-    )
+    mode = (int(mode_x[index[0]]), int(mode_y[index[1]]))
+    state = ReducedMHDState(psi=values, omega=values)
+    return float(reconnected_flux_amplitude(state, mode=mode)), mode
 
 
 def _history_amplification(values: np.ndarray | None) -> float:

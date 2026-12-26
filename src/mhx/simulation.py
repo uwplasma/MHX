@@ -99,10 +99,6 @@ class SimulationResult:
             "Final energy",
             f"{float(self.diagnostics['final_total_energy']):.6e}",
         )
-        table.add_row(
-            "Max |div B|",
-            f"{float(self.diagnostics['final_magnetic_divergence_linf']):.3e}",
-        )
         output.print(table)
 
     def save(self, path: str | Path) -> Path:
@@ -165,8 +161,7 @@ class SimulationResult:
             vmax=island_limit,
         )
         axes[0, 1].contour(
-            np.linspace(extent[0], extent[1], final_flux.shape[0]),
-            np.linspace(extent[2], extent[3], final_flux.shape[1]),
+            *self.grid.axes(),
             final_flux.T,
             colors="black",
             linewidths=0.4,

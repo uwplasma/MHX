@@ -453,7 +453,7 @@ def test_periodic_double_harris_parameter_sweep_gate() -> None:
 def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() -> None:
     mode_result = run_periodic_double_harris_parameter_sweep_validation(
         sweep_axis="mode",
-        modes=((2, 1), (2, 2), (4, 1)),
+        modes=((2, 1), (4, 1), (6, 1)),
         t_end=6.0,
         fit_window=(0.0, 3.0),
         max_relative_growth_rate_spread=20.0,
@@ -461,7 +461,7 @@ def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() 
     )
     assert mode_result.validation["passed"] is True
     assert mode_result.sweep_axis == "mode"
-    assert set(mode_result.mode_x.tolist()) == {2, 4}
+    assert set(mode_result.mode_x.tolist()) == {2, 4, 6}
 
     resistive_result = run_periodic_double_harris_parameter_sweep_validation(
         sweep_axis="resistivity",

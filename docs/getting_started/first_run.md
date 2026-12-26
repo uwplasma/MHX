@@ -49,19 +49,18 @@ result.print_summary()
 ```
 
 The first call compiles the whole time loop with JAX, then runs it. The
-summary table reports timing, energy, and the divergence check:
+summary table reports timing and energy:
 
 ```text
 │ Compile time   │      0.340 s │
 │ Run time       │      1.290 s │
 │ Initial energy │ 3.726865e-01 │
 │ Final energy   │ 2.389953e-01 │
-│ Max |div B|    │    0.000e+00 │
 ```
 
-Energy decreases because the run is resistive. The divergence is exactly zero
-because the [spectral method](../physics/numerics.md) evolves the flux
-function, not the field components.
+Energy decreases because the run is resistive. The table has no divergence
+check: the [spectral method](../physics/numerics.md) evolves the flux function,
+so the magnetic field is divergence-free by construction.
 
 Access the arrays directly when you need them:
 
