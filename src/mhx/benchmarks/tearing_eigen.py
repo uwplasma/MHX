@@ -143,7 +143,7 @@ class _HarrisOperator:
 
 def run_linear_tearing_layer_validation(
     *,
-    grid_points: int = 256,
+    grid_points: int = 384,
     half_width: float = 10.0,
     lundquist: tuple[float, ...] = (250.0, 500.0, 1000.0, 2000.0),
     wavenumber: float = 0.5,
@@ -324,7 +324,7 @@ def run_linear_tearing_layer_validation(
 
 def run_linear_tearing_timedomain_validation(
     *,
-    grid_points: int = 192,
+    grid_points: int = 256,
     half_width: float = 10.0,
     lundquist: float = 1000.0,
     wavenumber: float = 0.5,
@@ -471,7 +471,7 @@ def run_linear_tearing_timedomain_validation(
 
 def run_linear_tearing_dispersion_validation(
     *,
-    grid_points: int = 448,
+    grid_points: int = 576,
     half_width: float = 10.0,
     lundquist: float = 1000.0,
     wavenumber: tuple[float, ...] = (0.3, 0.5, 0.7, 0.9, 1.1, 1.2),

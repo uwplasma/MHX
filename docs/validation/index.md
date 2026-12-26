@@ -632,6 +632,10 @@ Expected files:
 
 ![Finite-domain Harris-sheet tearing dispersion gate](../_static/validation/linear_tearing_dispersion/linear_tearing_dispersion.png)
 
+The damping rates of the two stable samples, $ka=1.1$ and $1.2$, are not converged
+in size: at $ka=1.1$ the rate is $-1.1\times10^{-4}$ on the default 576 points and
+$-0.4\times10^{-4}$ on 768. The gate checks only their sign.
+
 The scan is useful because it catches sign mistakes that a single unstable
 eigenvalue cannot: the code must recover an unstable tearing band below
 $ka=1$ and stable controls above $ka=1$. The remaining

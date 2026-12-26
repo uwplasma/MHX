@@ -154,7 +154,8 @@ def test_forced_turbulent_reconnection_readiness_report_and_cli(tmp_path) -> Non
     )
     assert assessment.promotion_ready is True
     assert assessment.diagnostics["schema"] == FORCED_TURBULENT_RECONNECTION_READINESS_SCHEMA
-    assert assessment.validation["checks"]["nontrivial_reconnection_proxy_or_rate"] is True
+    assert assessment.validation["checks"]["reconnection_proxy_change_reached"] is True
+    assert assessment.validation["checks"]["abs_reconnection_rate_reached"] is True
 
     manifest_path, validation = write_forced_turbulent_reconnection_readiness_report(
         run_dir,
@@ -303,24 +304,29 @@ FLAT = np.zeros(21)
 
 
 @pytest.mark.parametrize(
-    ("schema", "proxy", "rate", "supported", "nontrivial"),
+    ("schema", "proxy", "rate", "supported", "changes", "rate_reached"),
     [
-        (V1, RAMP, FLAT, True, True),
-        (V1, FLAT, RAMP, True, True),
-        (V1, FLAT, FLAT, True, False),
-        (V1, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, False),
-        (None, np.stack([RAMP, RAMP], 1), np.stack([FLAT, FLAT], 1), True, True),
-        (None, np.stack([RAMP, FLAT], 1), np.stack([FLAT, RAMP], 1), True, True),
-        (None, np.stack([RAMP, FLAT], 1), np.stack([RAMP, FLAT], 1), True, False),
-        (None, np.stack([RAMP] * 3, 1), np.stack([RAMP] * 3, 1), False, False),
-        (None, RAMP, RAMP, False, False),
-        (None, np.stack([RAMP, RAMP], 1)[:-1], np.stack([RAMP, RAMP], 1), False, False),
-        (None, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1)[:-1], False, False),
-        ("unknown", np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, True),
+        (V1, RAMP, RAMP, True, True, True),
+        (V1, RAMP, FLAT, True, True, False),
+        (V1, FLAT, RAMP, True, False, True),
+        (V1, FLAT, FLAT, True, False, False),
+        (V1, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, False, False),
+        (None, np.stack([RAMP, RAMP], 1), np.stack([FLAT, FLAT], 1), True, True, False),
+        (None, np.stack([RAMP, RAMP], 1), np.full((21, 2), 1.0e-5), True, True, False),
+        (None, np.full((21, 2), 1.0e-5), np.stack([RAMP, RAMP], 1), True, False, True),
+        (None, np.stack([RAMP, FLAT], 1), np.stack([FLAT, RAMP], 1), True, False, False),
+        (None, np.stack([RAMP, FLAT], 1), np.stack([RAMP, FLAT], 1), True, False, False),
+        (None, np.stack([RAMP, RAMP], 1) - 1.0, np.stack([RAMP, RAMP], 1), True, False, True),
+        (None, np.stack([RAMP, RAMP], 1) / 10.0, np.full((21, 2), 1.0e-4), True, True, True),
+        (None, np.stack([RAMP] * 3, 1), np.stack([RAMP] * 3, 1), False, False, False),
+        (None, RAMP, RAMP, False, False, False),
+        (None, np.stack([RAMP, RAMP], 1)[:-1], np.stack([RAMP, RAMP], 1), False, False, False),
+        (None, np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1)[:-1], False, False, False),
+        ("unknown", np.stack([RAMP, RAMP], 1), np.stack([RAMP, RAMP], 1), False, True, True),
     ],
 )
 def test_readiness_checks_each_sheet_and_the_history_layout(
-    tmp_path, schema, proxy, rate, supported, nontrivial
+    tmp_path, schema, proxy, rate, supported, changes, rate_reached
 ) -> None:
     np.savez(
         tmp_path / "forced_turbulent_reconnection.npz",
@@ -329,10 +335,13 @@ def test_readiness_checks_each_sheet_and_the_history_layout(
         reconnection_proxy=proxy,
         reconnection_rate_proxy=rate,
     )
+    (tmp_path / "validation.json").write_text('{"passed": true}')
     assessment = assess_forced_turbulent_reconnection_readiness(tmp_path)
     checks = assessment.validation["checks"]
+    assert checks["execution_validation_passed"] is True
     assert checks["history_schema_supported"] is supported
-    assert checks["nontrivial_reconnection_proxy_or_rate"] is nontrivial
+    assert checks["reconnection_proxy_change_reached"] is changes
+    assert checks["abs_reconnection_rate_reached"] is rate_reached
     assert assessment.diagnostics["legacy_history"] is (schema == V1)
 
 

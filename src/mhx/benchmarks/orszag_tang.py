@@ -65,7 +65,7 @@ def orszag_tang_initial_state(grid: CartesianGrid) -> ReducedMHDState:
 
 def run_orszag_tang_vortex_validation(
     *,
-    shape: tuple[int, int] = (24, 24),
+    shape: tuple[int, int] = (48, 48),
     resistivity: float = 1.0e-2,
     viscosity: float = 1.0e-2,
     dt: float = 5.0e-3,

@@ -100,7 +100,7 @@ def turbulent_initial_state(
 
 def run_decaying_mhd_turbulence_validation(
     *,
-    shape: tuple[int, int] = (32, 32),
+    shape: tuple[int, int] = (48, 48),
     resistivity: float = 2.0e-2,
     viscosity: float = 2.0e-2,
     dt: float = 1.0e-2,
@@ -202,7 +202,7 @@ def run_decaying_mhd_turbulence_validation(
 
 def run_forced_turbulent_reconnection_validation(
     *,
-    shape: tuple[int, int] = (32, 32),
+    shape: tuple[int, int] = (64, 64),
     width: float = 0.32,
     resistivity: float = 1.5e-3,
     viscosity: float = 1.5e-3,
@@ -402,7 +402,7 @@ def assess_forced_turbulent_reconnection_readiness(
     min_history_samples: int = 20,
     min_t_end: float = 20.0,
     min_reconnection_proxy_change: float = 1.0e-3,
-    min_abs_reconnection_rate_proxy: float = 1.0e-6,
+    min_abs_reconnection_rate_proxy: float = 1.0e-4,
     max_relative_energy_growth: float = 2.0,
 ) -> ForcedTurbulentReconnectionReadinessAssessment:
     """Assess whether a forced turbulent reconnection artifact is doc-ready.
@@ -478,7 +478,6 @@ def assess_forced_turbulent_reconnection_readiness(
     )
     proxy_changes = np.ptp(proxy, axis=0)
     max_abs_rates = np.max(np.abs(rate), axis=0)
-    rate_passes = max_abs_rates >= min_abs_reconnection_rate_proxy
     relative_energy_growth = (
         _relative_energy_growth(np.asarray(history["total_energy"], dtype=np.float64))
         if history and "total_energy" in history
@@ -500,11 +499,11 @@ def assess_forced_turbulent_reconnection_readiness(
         "finite_history_arrays": finite_histories,
         "minimum_history_samples": history_sample_count >= min_history_samples,
         "minimum_duration_reached": bool(np.isfinite(terminal_time) and terminal_time >= min_t_end),
-        "positive_reconnection_proxy_or_rate": bool(
-            np.all((np.max(proxy, axis=0) > 0.0) | rate_passes)
+        "reconnection_proxy_change_reached": bool(
+            np.all((np.max(proxy, axis=0) > 0.0) & (proxy_changes >= min_reconnection_proxy_change))
         ),
-        "nontrivial_reconnection_proxy_or_rate": bool(
-            np.all((proxy_changes >= min_reconnection_proxy_change) | rate_passes)
+        "abs_reconnection_rate_reached": bool(
+            np.all(max_abs_rates >= min_abs_reconnection_rate_proxy)
         ),
         "energy_growth_within_tolerance": relative_energy_growth <= max_relative_energy_growth,
         "summary_figure_present_or_not_required": (not require_summary)
@@ -566,7 +565,7 @@ def write_forced_turbulent_reconnection_readiness_report(
     min_history_samples: int = 20,
     min_t_end: float = 20.0,
     min_reconnection_proxy_change: float = 1.0e-3,
-    min_abs_reconnection_rate_proxy: float = 1.0e-6,
+    min_abs_reconnection_rate_proxy: float = 1.0e-4,
     max_relative_energy_growth: float = 2.0,
 ) -> tuple[Path, dict[str, Any]]:
     """Write a validation-only readiness report for forced turbulent reconnection."""
