@@ -692,7 +692,7 @@ def run_periodic_current_sheet_nonlinear_bridge_validation(
 
 def run_periodic_double_harris_nonlinear_growth_validation(
     *,
-    shape: tuple[int, int] = (32, 6),
+    shape: tuple[int, int] = (48, 6),
     width: float = 0.4,
     amplitude: float = 1.0,
     resistivity: float = 5.0e-3,
@@ -1494,7 +1494,7 @@ def run_periodic_double_harris_convergence_validation(
 
 def run_periodic_double_harris_parameter_sweep_validation(
     *,
-    shape: tuple[int, int] = (16, 16),
+    shape: tuple[int, int] = (32, 32),
     sweep_axis: str = "width",
     modes: tuple[tuple[int, int], ...] = ((2, 1), (2, 2), (4, 1)),
     widths: tuple[float, ...] = (0.35, 0.4, 0.45),
