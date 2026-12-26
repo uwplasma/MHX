@@ -141,6 +141,10 @@ def test_effective_resistivity_matching(tmp_path, monkeypatch):
     signal = np.asarray(ns["probes_clean"]).std(axis=(0, 1))
     np.testing.assert_allclose(noise / signal, ns["NOISE"], rtol=0.2)
     np.testing.assert_allclose(ns["probes_sigma"], ns["NOISE"] * signal, rtol=1.0e-12)
+    # Without noise the readings keep the weight they have at a noise of 1e-3.
+    quiet, _, sigma = ns["add_noise"](ns["probes_clean"], 0.0, 0)
+    np.testing.assert_array_equal(quiet, ns["probes_clean"])
+    np.testing.assert_allclose(sigma, 1.0e-3 * signal, rtol=1.0e-12)
     # The fit reaches the noise level and recovers the true parameters.
     assert bool(ns["fit"].converged)
     assert 0.8 < ns["misfit"] < 1.2
