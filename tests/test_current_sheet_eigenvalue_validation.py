@@ -223,6 +223,9 @@ def test_periodic_double_harris_seeded_long_run_gate() -> None:
     assert result.current_density_linf.shape == result.time.shape
     assert result.x_point_count.shape == result.time.shape
     assert result.o_point_count.shape == result.time.shape
+    # In a periodic box X and O points come in equal numbers: one pair per sheet.
+    assert np.array_equal(result.x_point_count, np.full(result.time.shape, 2))
+    assert np.array_equal(result.o_point_count, result.x_point_count)
     assert result.fitted_early_growth_rate > 0.0
     assert result.early_growth_factor > 1.0
     assert result.reconnected_flux_amplification > 1.0
@@ -432,6 +435,7 @@ def test_periodic_double_harris_parameter_sweep_gate() -> None:
     assert result.reconnected_flux_amplification.shape == result.case_index.shape
     assert result.seed_mode_reconnected_flux_amplification.shape == result.case_index.shape
     assert result.max_x_point_count.shape == result.case_index.shape
+    assert np.all(result.max_x_point_count == 2) and np.all(result.max_o_point_count == 2)
     assert np.isfinite(result.fitted_early_growth_rate).all()
     assert np.isfinite(result.relative_energy_increase).all()
     assert np.all(result.passed)
