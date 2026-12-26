@@ -239,6 +239,25 @@ def test_bad_dissipation_raises_or_invalidates_its_member_of_a_batch(name) -> No
             assert jnp.isnan(expected)
 
 
+def test_gradient_of_an_input_shared_by_a_batch_with_invalid_members() -> None:
+    """The gradient is taken per member, and the invalid ones are dropped before the sum."""
+
+    def energy(resistivity, viscosity):
+        run = _orszag_tang(resistivity=resistivity, viscosity=viscosity)
+        return run.diagnostics["final_total_energy"], run.valid
+
+    derivative = jax.value_and_grad(energy, argnums=1, has_aux=True)
+    batch = jnp.array([1.0e-2, -1.0e-2, jnp.nan, jnp.inf])
+    (value, valid), gradient = jax.jit(jax.vmap(derivative, in_axes=(0, None)))(batch, 2.0e-2)
+    (expected, _), slope = jax.jit(derivative)(1.0e-2, 2.0e-2)
+    assert valid.tolist() == [True, False, False, False]
+    assert float(slope) != 0.0
+    total = jnp.where(valid, value, 0.0).sum()
+    assert float(total) == pytest.approx(float(expected), rel=1.0e-13)
+    total = jnp.where(valid, gradient, 0.0).sum()
+    assert float(total) == pytest.approx(float(slope), rel=1.0e-9)
+
+
 def test_known_bad_coefficient_raises_beside_a_traced_one() -> None:
     def energy(viscosity, resistivity):
         run = _orszag_tang(resistivity=resistivity, viscosity=viscosity)
