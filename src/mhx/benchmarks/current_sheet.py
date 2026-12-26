@@ -2795,7 +2795,6 @@ def _trajectory_reconnection_histories(
             np.asarray(perturbed_state.psi),
             lengths=lengths,
             max_points=32,
-            refine=False,
         )
         x_point_count.append(sum(point.kind == "X" for point in points))
         o_point_count.append(sum(point.kind == "O" for point in points))
