@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 
 import jax
-import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -117,49 +114,17 @@ def test_forced_turbulence_outputs(tmp_path, monkeypatch):
     assert ns["num_blocks"] == 2
 
 
-def _fake_optax() -> types.ModuleType:
-    """Minimal Adam with the optax interface, used when optax is not installed."""
-    mod = types.ModuleType("optax")
-
-    def adam(learning_rate, b1=0.9, b2=0.999, eps=1.0e-8):
-        def init(params):
-            return (jnp.zeros_like(params), jnp.zeros_like(params), 0)
-
-        def update(grads, state):
-            m, v, count = state
-            count += 1
-            m = b1 * m + (1.0 - b1) * grads
-            v = b2 * v + (1.0 - b2) * grads**2
-            m_hat = m / (1.0 - b1**count)
-            v_hat = v / (1.0 - b2**count)
-            return -learning_rate * m_hat / (jnp.sqrt(v_hat) + eps), (m, v, count)
-
-        return types.SimpleNamespace(init=init, update=update)
-
-    mod.adam = adam
-    mod.apply_updates = lambda params, updates: params + updates
-    return mod
-
-
 def test_effective_resistivity_matching(tmp_path, monkeypatch):
-    # optax is optional in the test environment: fall back to a minimal Adam stand-in so
-    # the rest of the script (forward model, AD gradient, figures, outputs) is still run.
-    try:
-        import optax  # noqa: F401
-    except ImportError:
-        monkeypatch.setitem(sys.modules, "optax", _fake_optax())
     out = tmp_path / "out"
     ns = run_example(
         EXAMPLES / "current_sheet" / "effective_resistivity_matching.py",
         tmp_path,
         {
             "OUTDIR": out,
-            "NX": 16,
-            "T_END": 0.1,
-            "DT": 0.01,
-            "N_OBS": 1,
-            "N_FULL_PROBES": 3,
-            "OPT_STEPS": 3,
+            "NX": 24,
+            "DT": 0.02,
+            "N_OBS": 8,
+            "STARTS": ((1.0e-4, 0.0, 0.0, 0.6, 0.3, 0.3, 0.3, 0.3),),
         },
         monkeypatch=monkeypatch,
     )
@@ -170,21 +135,23 @@ def test_effective_resistivity_matching(tmp_path, monkeypatch):
         out / "evolution.gif",
         out / "effective_resistivity_matching.npz",
     )
-    assert len(ns["loss_history"]) == 3
-    assert np.isfinite(ns["loss_history"]).all()
-    assert ns["probes_obs"].shape == (2, 9, 3)
-    assert -1.0 <= ns["correlation"] <= 1.0
+    assert ns["probes_obs"].shape == (9, 100, 3)
+    # The added noise is NOISE times the standard deviation of each channel.
+    noise = np.asarray(ns["probes_obs"] - ns["probes_clean"]).std(axis=(0, 1))
+    signal = np.asarray(ns["probes_clean"]).std(axis=(0, 1))
+    np.testing.assert_allclose(noise / signal, ns["NOISE"], rtol=0.2)
+    np.testing.assert_allclose(ns["probes_sigma"], ns["NOISE"] * signal, rtol=1.0e-12)
+    # The fit reaches the noise level and recovers the true parameters.
+    assert bool(ns["fit"].converged)
+    assert 0.8 < ns["misfit"] < 1.2
+    error = np.abs(np.asarray(ns["theta"] - ns["theta_true"]))
+    assert (error < 4.0 * np.asarray(ns["theta_error"])).all()
+    assert ns["bump_rel_l2"] < 0.05
     data = np.load(out / "effective_resistivity_matching.npz")
-    assert data["eta_optimized"].shape == (16, 16)
-    # The optimization must not make the fit worse than the wiped start.
-    assert ns["loss_history"][-1] <= float(ns["initial_loss"]) * 1.0001
+    assert data["eta_optimized"].shape == (24, 24)
 
 
 def test_effective_resistivity_center_probes_and_target_npz(tmp_path, monkeypatch):
-    try:
-        import optax  # noqa: F401
-    except ImportError:
-        monkeypatch.setitem(sys.modules, "optax", _fake_optax())
     reference = tmp_path / "reference.npz"
     np.savez(reference, probes=np.random.default_rng(0).normal(size=(2, 9, 3)))
     out = tmp_path / "out"
