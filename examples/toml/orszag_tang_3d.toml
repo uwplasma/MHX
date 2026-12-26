@@ -4,12 +4,12 @@ name = "orszag_tang_3d"
 output_dir = "outputs/toml/orszag_tang_3d"
 
 [mesh]
-shape = [64, 64, 64]
+shape = [80, 80, 80]
 
 [time]
 t1 = 2.0
-dt = 2.0e-3
-save_every = 100
+dt = 4.0e-3
+save_every = 50
 
 [physics]
 model = "mhd3d"
