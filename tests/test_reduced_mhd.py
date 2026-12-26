@@ -436,20 +436,59 @@ def test_flux_amplitude_is_the_seed_amplitude_for_every_mode(mode) -> None:
     assert float(reconnected_flux_amplitude(state, mode=mode)) == pytest.approx(1.0e-3)
 
 
-def test_a_mode_outside_the_grid_raises() -> None:
+def test_a_mode_outside_the_grid_raises(monkeypatch) -> None:
+    import mhx
+    from mhx.benchmarks.tearing import run_linear_tearing_smoke
+    from mhx.config import DiagnosticsConfig, RunConfig
+
     state = ReducedMHDState(psi=jnp.zeros((16, 8)), omega=jnp.zeros((16, 8)))
     for mode in ((9, 0), (0, 5), (-9, 0)):
         with pytest.raises(ValueError, match="not resolved"):
             mode_amplitude(state, mode=mode)
 
+    def fail_if_stepped(*args, **kwargs):
+        raise AssertionError("time stepping should not start for an unresolved diagnostic mode")
+
+    monkeypatch.setattr("mhx.simulation.run_chunks", fail_if_stepped)
+    monkeypatch.setattr("mhx.benchmarks.tearing.evolve_rk4", fail_if_stepped)
+
+    with pytest.raises(ValueError, match=r"mode \(5, 0\) is not resolved on a \(8, 8\) grid"):
+        mhx.Simulation(
+            shape=(8, 8),
+            diagnostics=DiagnosticsConfig(quantities=("energy", "mode_growth"), mode=(5, 0)),
+        ).run()
+
+    cfg = RunConfig(
+        mesh=MeshConfig(shape=(8, 8)),
+        diagnostics=DiagnosticsConfig(quantities=("energy", "mode_growth"), mode=(5, 0)),
+    )
+    with pytest.raises(ValueError, match=r"mode \(5, 0\) is not resolved on a \(8, 8\) grid"):
+        run_linear_tearing_smoke(cfg)
+
 
 def test_growth_fit_leaves_out_zero_samples() -> None:
+    import json
+
     times = jnp.linspace(0.0, 1.0, 8)
     amplitudes = 2.0 * jnp.exp(0.4 * times)
 
     assert float(fit_exponential_growth(times, amplitudes.at[0].set(0.0))) == pytest.approx(0.4)
     assert jnp.isnan(fit_exponential_growth(times, jnp.zeros(8)))
     assert jnp.isnan(fit_exponential_growth(times, amplitudes.at[3].set(jnp.nan)))
+
+    zero = ReducedMHDState(psi=jnp.zeros((8, 8)), omega=jnp.zeros((8, 8)))
+    saved = ReducedMHDState(psi=jnp.zeros((2, 8, 8)), omega=jnp.zeros((2, 8, 8)))
+    diagnostics = compute_reduced_mhd_diagnostics(
+        ReducedMHDTrajectory(jnp.asarray([1.0, 2.0]), saved),
+        initial_state=zero,
+        lengths=(1.0, 1.0),
+        quantities=("mode_growth",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["gamma_fit"] is None
+    assert diagnostics["fit_sample_count"] == 0.0
+    json.dumps(diagnostics, allow_nan=False)
 
 
 def test_initial_mode_amplitude_is_that_of_the_initial_state() -> None:

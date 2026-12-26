@@ -17,6 +17,7 @@ from rich.table import Table
 
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
+from mhx.diagnostics.reduced_mhd import check_resolved_mode
 from mhx.ensemble import EnsembleResult, component_record, run_ensemble
 from mhx.equations.reduced_mhd import (
     current_density,
@@ -281,6 +282,7 @@ class Simulation:
             raise ValueError("shape must contain two grid sizes of at least 4")
         if self.integrator not in ("rk4", "backward_euler"):
             raise ValueError("integrator must be 'rk4' or 'backward_euler'")
+        check_resolved_mode(self.diagnostics.mode, self.shape)
         self._validate_time_settings()
 
     @classmethod

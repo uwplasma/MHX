@@ -17,6 +17,7 @@ from mhx.diagnostics import (
     mode_amplitude,
     trajectory_mode_amplitude,
 )
+from mhx.diagnostics.reduced_mhd import check_resolved_mode
 from mhx.equations.reduced_mhd import reduced_mhd_rhs
 from mhx.grids import CartesianGrid
 from mhx.io import write_manifest
@@ -71,6 +72,7 @@ def run_resistive_decay_validation(
     """Run a literature-anchored exact Fourier-mode resistive-diffusion gate."""
     jax_enable_x64 = configure_jax(enable_x64=True)
     grid = CartesianGrid(shape=shape, lower=(0.0, 0.0), upper=(2.0 * np.pi, 2.0 * np.pi))
+    check_resolved_mode(mode, grid.shape)
     psi0 = grid.cosinusoid(mode=mode)
     state0 = ReducedMHDState(psi=psi0, omega=jnp.zeros_like(psi0))
     params = ReducedMHDParams(resistivity=resistivity, viscosity=0.0)

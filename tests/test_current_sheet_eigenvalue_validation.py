@@ -475,6 +475,22 @@ def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() 
     assert np.allclose(resistive_result.resistivity, resistive_result.viscosity)
 
 
+@pytest.mark.slow
+def test_periodic_double_harris_parameter_sweep_rejects_non_amplifying_mode_2_2() -> None:
+    result = run_periodic_double_harris_parameter_sweep_validation(
+        sweep_axis="mode",
+        modes=((2, 1), (2, 2)),
+        t_end=6.0,
+        fit_window=(0.0, 3.0),
+        max_relative_growth_rate_spread=20.0,
+        max_relative_max_growth_spread=40.0,
+    )
+    assert result.validation["passed"] is False
+    assert result.validation["checks"]["reconnected_flux_amplifies_all"] is False
+    assert result.passed.tolist() == [True, False]
+    assert result.reconnected_flux_amplification[1] == pytest.approx(1.0, abs=1.0e-3)
+
+
 def test_periodic_double_harris_parameter_sweep_rejects_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="sweep_axis"):
         run_periodic_double_harris_parameter_sweep_validation(sweep_axis="bad")

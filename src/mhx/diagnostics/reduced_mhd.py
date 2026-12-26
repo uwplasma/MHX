@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -165,10 +166,15 @@ def magnetic_divergence_linf(state: ReducedMHDState, *, lengths: tuple[float, fl
     return jnp.max(jnp.abs(div_b))
 
 
+def check_resolved_mode(mode: tuple[int, int], shape: tuple[int, ...]) -> None:
+    """Raise ``ValueError`` if ``mode`` exceeds the Nyquist index of ``shape``."""
+    if any(abs(index) > points // 2 for index, points in zip(mode, shape, strict=True)):
+        raise ValueError(f"mode {tuple(mode)} is not resolved on a {shape} grid")
+
+
 def mode_amplitude(state: ReducedMHDState, *, mode: tuple[int, int]) -> Array:
     """Return the absolute normalized Fourier amplitude of ``psi`` for a mode."""
-    if any(abs(index) > points // 2 for index, points in zip(mode, state.psi.shape, strict=True)):
-        raise ValueError(f"mode {tuple(mode)} is not resolved on a {state.psi.shape} grid")
+    check_resolved_mode(mode, state.psi.shape)
     nx, ny = state.psi.shape[-2:]
     psi_hat = jnp.fft.rfftn(state.psi) / state.psi.size
     # A real field has |c(-k)| = |c(k)|; fold modes past the half spectrum.
@@ -452,6 +458,13 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         amplitudes,
         window=context.fit_time_window,
     )
+    gamma_fit = (
+        float(fit_exponential_growth(fit_times, fit_amplitudes))
+        if fit_times.shape[0] > 1
+        else None
+    )
+    if gamma_fit is not None and not math.isfinite(gamma_fit):
+        gamma_fit = None
     return {
         "diagnostic_mode": list(context.mode),
         "fit_time_window": (
@@ -460,11 +473,7 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         "fit_sample_count": float(jnp.sum(fit_amplitudes > 0.0)),
         "initial_mode_amplitude": float(mode_amplitude(context.initial_state, mode=context.mode)),
         "final_mode_amplitude": float(amplitudes[-1]),
-        "gamma_fit": (
-            float(fit_exponential_growth(fit_times, fit_amplitudes))
-            if fit_times.shape[0] > 1
-            else None
-        ),
+        "gamma_fit": gamma_fit,
     }
 
 
