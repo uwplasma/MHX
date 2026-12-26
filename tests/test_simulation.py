@@ -501,3 +501,30 @@ def test_supported_model_settings_are_still_accepted() -> None:
         forcing=object(),
     )
     mhx.Simulation(terms=(object(),), dealiasing="none")
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"resistivity": -0.05}, "resistivity must be non-negative"),
+        ({"viscosity": -0.05}, "viscosity must be non-negative"),
+        ({"equations": "mhd3d", "bulk_viscosity": -1.0}, "bulk_viscosity must be non-negative"),
+        ({"upper": (0.0, 1.0)}, "upper must exceed lower"),
+        ({"equations": "mhd3d", "lower": (0.0,) * 3, "upper": (1.0, 1.0, 0.0)}, "upper must"),
+        ({"equations": "mhd3d", "lower": (2.0,) * 3, "upper": (1.0,) * 3}, "upper must"),
+        ({"equations": "mhd3d", "lower": (0.0,) * 3}, "same length"),
+        ({"resistivity": float("nan")}, "resistivity must be finite"),
+        ({"resistivity": float("inf")}, "resistivity must be finite"),
+        ({"viscosity": float("nan")}, "viscosity must be finite"),
+        ({"viscosity": float("inf")}, "viscosity must be finite"),
+        ({"equations": "mhd3d", "bulk_viscosity": float("nan")}, "bulk_viscosity must be finite"),
+        ({"equations": "mhd3d", "bulk_viscosity": float("inf")}, "bulk_viscosity must be finite"),
+        ({"upper": (float("nan"), 1.0)}, "lower and upper must be finite"),
+        ({"upper": (float("inf"), 1.0)}, "lower and upper must be finite"),
+        ({"lower": (float("-inf"), 0.0)}, "lower and upper must be finite"),
+    ],
+)
+def test_impossible_boxes_and_coefficients_are_rejected(settings, message) -> None:
+    shape = (8, 8, 4) if "equations" in settings else (8, 8)
+    with pytest.raises(ValueError, match=message):
+        mhx.Simulation(shape=shape, **settings)

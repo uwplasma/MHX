@@ -152,3 +152,9 @@ def test_physics_cli_list_and_lint() -> None:
     assert "ok" in linted.stdout
     failed = runner.invoke(app, ["physics", "lint", "missing"])
     assert failed.exit_code != 0
+
+
+@pytest.mark.parametrize("name", default_physics_registry().names())
+def test_unknown_term_parameters_raise(name) -> None:
+    with pytest.raises(ValueError, match="unknown parameters.*eta_4"):
+        build_physics_terms((name,), {name: {"eta_4": 1.0e-6}})

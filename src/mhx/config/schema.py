@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,20 @@ def _tuple_from(value: Any, *, length: int, name: str, cast: type) -> tuple[Any,
     return values
 
 
+def _known_keys(
+    mapping: dict[str, Any] | None, cls: type, section: str = "", extra: str = ""
+) -> dict[str, Any]:
+    """Return the table, or raise on a key that the section does not have."""
+    known = [item.name for item in fields(cls)] + [extra] * bool(extra)
+    for key in mapping or {}:
+        if key not in known:
+            close = get_close_matches(str(key), known, n=1)
+            hint = f"did you mean {close[0]!r}?" if close else f"known: {', '.join(known)}"
+            place = f"in [{section}]" if section else "at the top level"
+            raise ValueError(f"unknown configuration key {key!r} {place}; {hint}")
+    return dict(mapping or {})
+
+
 @dataclass(frozen=True)
 class MeshConfig:
     """Uniform Cartesian mesh configuration with two or three periodic axes."""
@@ -36,7 +52,7 @@ class MeshConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> MeshConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "mesh")
         raw_shape = mapping.get("shape", cls.shape)
         if raw_shape is None:
             raise ValueError("mesh.shape must not be None")
@@ -91,7 +107,7 @@ class TimeConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> TimeConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "time")
         return cls(
             t0=float(mapping.get("t0", cls.t0)),
             t1=float(mapping.get("t1", cls.t1)),
@@ -161,7 +177,7 @@ class PhysicsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> PhysicsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "physics")
         return cls(
             model=str(mapping.get("model", cls.model)),
             equilibrium=str(mapping.get("equilibrium", cls.equilibrium)),
@@ -248,7 +264,7 @@ class NumericsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> NumericsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "numerics", extra="method")
         legacy_method = mapping.get("method")
         spatial_method = mapping.get("spatial_method")
         if spatial_method is None and legacy_method is not None:
@@ -329,7 +345,7 @@ class DiagnosticsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> DiagnosticsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "diagnostics")
         quantities = mapping.get("quantities", cls.quantities)
         fit_time_window = mapping.get("fit_time_window", cls.fit_time_window)
         return cls(
@@ -391,6 +407,7 @@ class RunConfig:
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any]) -> RunConfig:
         require_supported_api_version(context="RunConfig loader")
+        mapping = _known_keys(mapping, cls, extra="api_version")
         if "api_version" in mapping:
             require_supported_api_version(str(mapping["api_version"]), context="RunConfig loader")
         return cls(
@@ -462,8 +479,8 @@ class RunConfig:
             for key, value in sorted(parameters.items()):
                 term_parameter_lines += f"{key} = {value}\n"
         return (
-            f'name = "{data["name"]}"\n'
-            f'output_dir = "{data["output_dir"]}"\n\n'
+            f'name = {json.dumps(data["name"], ensure_ascii=False)}\n'
+            f'output_dir = {json.dumps(data["output_dir"], ensure_ascii=False)}\n\n'
             "[mesh]\n"
             f"shape = {data['mesh']['shape']}\n"
             f"lower = {data['mesh']['lower']}\n"

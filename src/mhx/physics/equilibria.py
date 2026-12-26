@@ -201,10 +201,12 @@ class EquilibriumRegistry:
 def default_equilibrium_registry() -> EquilibriumRegistry:
     """Return the built-in reduced-MHD equilibrium registry."""
     registry = EquilibriumRegistry()
-    registry.register("cosine_tearing", _cosine_tearing_factory)
-    registry.register("periodic_double_harris", _periodic_double_harris_factory)
+    registry.register("cosine_tearing", _dataclass_factory(CosineTearingEquilibrium))
+    registry.register(
+        "periodic_double_harris", _dataclass_factory(PeriodicDoubleHarrisEquilibrium)
+    )
     registry.register("orszag_tang", _dataclass_factory(OrszagTangEquilibrium))
-    registry.register("zero", _zero_factory)
+    registry.register("zero", _dataclass_factory(ZeroEquilibrium))
     # Three-dimensional builders return (v, b) fields instead of a reduced state.
     from mhx.physics import equilibria3d
 
@@ -233,35 +235,6 @@ def build_equilibrium(
     return active_registry.create(name, parameters)
 
 
-def _cosine_tearing_factory(parameters: Mapping[str, Any]) -> CosineTearingEquilibrium:
-    return CosineTearingEquilibrium(
-        perturbation_amplitude=float(parameters.get("perturbation_amplitude", 1.0e-3))
-    )
-
-
-def _periodic_double_harris_factory(
-    parameters: Mapping[str, Any],
-) -> PeriodicDoubleHarrisEquilibrium:
-    mode = parameters.get(
-        "perturbation_mode",
-        (
-            parameters.get("perturbation_mode_x", 0),
-            parameters.get("perturbation_mode_y", 1),
-        ),
-    )
-    return PeriodicDoubleHarrisEquilibrium(
-        width=float(parameters.get("width", 0.4)),
-        amplitude=float(parameters.get("amplitude", 1.0)),
-        perturbation_amplitude=float(parameters.get("perturbation_amplitude", 0.0)),
-        perturbation_mode=tuple(int(item) for item in mode),
-    )
-
-
-def _zero_factory(parameters: Mapping[str, Any]) -> ZeroEquilibrium:
-    del parameters
-    return ZeroEquilibrium()
-
-
 def _coerce_like(default: Any, value: Any, *, name: str) -> Any:
     """Cast a TOML value to the type of the dataclass field default."""
     if isinstance(default, bool):
@@ -272,7 +245,7 @@ def _coerce_like(default: Any, value: Any, *, name: str) -> Any:
         return float(value)
     if isinstance(default, tuple):
         if isinstance(value, (str, bytes)) or not hasattr(value, "__iter__"):
-            raise ValueError(f"equilibrium parameter {name!r} must be a list")
+            raise ValueError(f"parameter {name!r} must be a list")
         element = type(default[0]) if default else float
         return tuple(element(item) for item in value)
     return value
@@ -286,7 +259,7 @@ def _dataclass_factory(cls: type) -> Callable[[Mapping[str, Any]], Any]:
         unknown = sorted(set(parameters) - set(known))
         if unknown:
             raise ValueError(
-                f"unknown parameters for equilibrium {cls.name!r}: {', '.join(unknown)}; "
+                f"unknown parameters for {cls.name!r}: {', '.join(unknown)}; "
                 f"known parameters: {', '.join(sorted(known)) or 'none'}"
             )
         kwargs = {
