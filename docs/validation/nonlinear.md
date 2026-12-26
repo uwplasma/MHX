@@ -278,13 +278,15 @@ X/O critical-point counts:
 
 $$
 A_s(t)=\frac{\|q_s(t)-q_b(t)\|_2}{\epsilon},\qquad
-\psi_\mathrm{rec}(t)=2\max_{0<|k_i|\le N_i/4}|\widehat{\delta\psi}_k(t)|,
+\psi_\mathrm{rec}(t)=\sum_{k\in\{(\pm m_x,\pm m_y)\}}|\widehat{\delta\psi}_k(t)|,
 \qquad
 W_m(t)=4\sqrt{\frac{|\psi_\mathrm{rec}(t)|}{|A|/a}},
 \qquad
 E(t)=\frac{1}{2}\langle |\nabla\psi|^2+|\nabla\phi|^2\rangle,\qquad
-\|j_z\|_\infty=\|-\nabla^2\psi\|_\infty .
+\|j_z\|_\infty=\|-\nabla^2\psi\|_\infty ,
 $$
+
+where $(m_x,m_y)\ne(0,0)$ is the dominant low mode ($|m_i|\le N_i/4$) maximizing $|\widehat{\delta\psi}_k(t)|$ and the sum runs over the unique signed combinations of $(m_x,m_y)$.
 
 This command is meant for bounded nonlinear evidence runs under laptop/CI
 budgets and for producing reviewer-visible movies before a full production

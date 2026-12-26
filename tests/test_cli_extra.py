@@ -275,7 +275,7 @@ def test_parameter_sweep_forwards_optional_viscosities(tmp_path, monkeypatch) ->
     )
     assert result.exit_code == 0, result.output
     assert seen["viscosity_values"] == (0.001, 0.002)
-    assert seen["modes"] == ((2, 1), (2, 2), (4, 1))
+    assert seen["modes"] == ((2, 1), (4, 1), (6, 1))
 
 
 # ---------------------------------------------------------------------------
