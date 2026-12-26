@@ -1,7 +1,7 @@
 """Run the 3D incompressible Orszag--Tang vortex at laptop scale.
 
-Evolves a 64^3 incompressible MHD Orszag--Tang vortex to t = 2 and writes a summary
-figure and the saved fields to OUTDIR. Takes about a minute on a laptop CPU; lower
+Evolves an 80^3 incompressible MHD Orszag--Tang vortex to t = 2 and writes a summary
+figure and the saved fields to OUTDIR. Takes about two minutes on a laptop CPU; lower
 SHAPE for a quick check or raise it for a larger run. Run from the repository root:
 
     python examples/gallery/09_orszag_tang_3d.py
@@ -13,13 +13,13 @@ import mhx
 
 # --- Input parameters ------------------------------------------------------
 OUTDIR = Path("outputs/gallery/orszag_tang_3d")
-SHAPE = (64, 64, 64)  # grid points per side
+SHAPE = (80, 80, 80)  # grid points per side
 BETA = 0.8
 VISCOSITY = 5.0e-3
 RESISTIVITY = 5.0e-3
-DT = 2.0e-3  # time step
+DT = 4.0e-3  # time step
 T_END = 2.0  # end time
-SAVE_EVERY = 100  # steps between saved frames
+SAVE_EVERY = 50  # steps between saved frames
 
 # --- Run -------------------------------------------------------------------
 print("Running 3D Orszag--Tang (progress is printed during the run)...", flush=True)
