@@ -596,7 +596,7 @@ def plot_linear_tearing_layer_validation(
     axes[0, 1].set_xlabel(r"$S$")
     axes[0, 1].set_ylabel(r"half-maximum width")
     axes[0, 1].set_title(rf"Layer narrowing, flow slope {stream_width_slope:.2f}")
-    axes[0, 1].legend(frameon=False, fontsize=8)
+    axes[0, 1].legend(frameon=False, fontsize=8, loc="center right", bbox_to_anchor=(1.0, 0.74))
 
     axes[1, 0].plot(
         coordinate,
