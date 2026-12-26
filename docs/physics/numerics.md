@@ -286,8 +286,8 @@ check two fields of the result:
 Members of a batch are independent when each one is differentiated by
 itself. For an input that the whole batch shares, take the gradient per
 member, drop those that are not valid, then sum. The gradient of a sum over
-the batch is NaN if one member is invalid, even when `jnp.where` drops its
-value.
+the batch can be NaN if one member is invalid, even when `jnp.where` drops
+its value.
 
 ```python
 import mhx
