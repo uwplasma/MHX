@@ -3046,7 +3046,7 @@ def _write_double_harris_parameter_sweep_figure(
     )
     axes[0, 1].set_title("response amplification")
     axes[0, 1].set_yscale("log")
-    axes[0, 1].legend(fontsize="small")
+    axes[0, 1].legend(fontsize="small", loc="center right", bbox_to_anchor=(1.0, 0.28))
     axes[0, 1].grid(True, alpha=0.3)
 
     axes[1, 0].plot(
