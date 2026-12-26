@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 
 from mhx.benchmarks import linear_tearing_initial_state, run_linear_tearing_smoke
+from mhx.benchmarks.current_sheet import _dominant_low_mode_flux_amplitude
 from mhx.config import MeshConfig, PhysicsConfig, RunConfig, TimeConfig
 from mhx.diagnostics import (
     DiagnosticContext,
@@ -36,7 +37,7 @@ from mhx.equations.reduced_mhd import (
 )
 from mhx.grids import CartesianGrid
 from mhx.numerics.spectral import laplacian, parseval_weight, spectral_wavenumbers
-from mhx.state import ReducedMHDParams, ReducedMHDState
+from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
 from mhx.time_integrators import advance_rk4, evolve_rk4
 
 
@@ -424,3 +425,54 @@ def compute_diagnostics_context_for_test(trajectory, state0, grid):
         mode=(1, 1),
         fit_time_window=None,
     )
+
+
+@pytest.mark.parametrize("mode", [(1, 0), (0, 3), (2, 1), (0, 0), (8, 0), (8, 8)])
+def test_flux_amplitude_is_the_seed_amplitude_for_every_mode(mode) -> None:
+    index = 2.0 * jnp.pi * jnp.arange(16) / 16
+    psi = 1.0e-3 * jnp.cos(mode[0] * index)[:, None] * jnp.cos(mode[1] * index)[None, :]
+    state = ReducedMHDState(psi=psi, omega=jnp.zeros_like(psi))
+
+    assert float(reconnected_flux_amplitude(state, mode=mode)) == pytest.approx(1.0e-3)
+
+
+def test_a_mode_outside_the_grid_raises() -> None:
+    state = ReducedMHDState(psi=jnp.zeros((16, 8)), omega=jnp.zeros((16, 8)))
+    for mode in ((9, 0), (0, 5), (-9, 0)):
+        with pytest.raises(ValueError, match="not resolved"):
+            mode_amplitude(state, mode=mode)
+
+
+def test_growth_fit_leaves_out_zero_samples() -> None:
+    times = jnp.linspace(0.0, 1.0, 8)
+    amplitudes = 2.0 * jnp.exp(0.4 * times)
+
+    assert float(fit_exponential_growth(times, amplitudes.at[0].set(0.0))) == pytest.approx(0.4)
+    assert jnp.isnan(fit_exponential_growth(times, jnp.zeros(8)))
+    assert jnp.isnan(fit_exponential_growth(times, amplitudes.at[3].set(jnp.nan)))
+
+
+def test_initial_mode_amplitude_is_that_of_the_initial_state() -> None:
+    psi = jnp.zeros((16, 16)).at[0, 0].set(256.0)
+    initial = ReducedMHDState(psi=psi, omega=psi)
+    saved = jnp.zeros((2, 16, 16)).at[:, 0, 0].set(128.0)
+    diagnostics = compute_reduced_mhd_diagnostics(
+        ReducedMHDTrajectory(jnp.asarray([1.0, 2.0]), ReducedMHDState(saved, saved)),
+        initial_state=initial,
+        lengths=(1.0, 1.0),
+        quantities=("mode_growth",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["initial_mode_amplitude"] == pytest.approx(1.0)
+    assert diagnostics["final_mode_amplitude"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("mode", [(1, 0), (2, 1)])
+def test_current_sheet_benchmark_reports_the_seed_amplitude(mode) -> None:
+    index = 2.0 * jnp.pi * jnp.arange(16) / 16
+    psi = 1.0e-3 * jnp.cos(mode[0] * index)[:, None] * jnp.cos(mode[1] * index)[None, :]
+    amplitude, found = _dominant_low_mode_flux_amplitude(psi)
+
+    assert amplitude == pytest.approx(1.0e-3)
+    assert tuple(map(abs, found)) == mode
