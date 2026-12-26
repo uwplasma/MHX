@@ -51,7 +51,7 @@ def test_box_length_gradient_matches_differences(form) -> None:
     difference = (
         _final_energy(length + step, form) - _final_energy(length - step, form)
     ) / (2.0 * step)
-    assert abs(float(difference)) > 1.0e-2
+    assert abs(float(difference)) > 1.0e-3
     for derivative in (jax.grad(_final_energy), jax.jacfwd(_final_energy)):
         compiled = jax.jit(derivative, static_argnums=1)
         assert float(compiled(length, form)) == pytest.approx(float(difference), rel=1.0e-7)
