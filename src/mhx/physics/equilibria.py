@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from numbers import Integral, Real
 from typing import Any, ClassVar, Protocol
 
 import jax.numpy as jnp
 
-from mhx._checks import is_known, is_traced, nan_unless, require_positive
+from mhx._checks import is_known, is_traced, nan_unless, require_int, require_positive
 from mhx.grids import CartesianGrid
 from mhx.state import ReducedMHDState
 
@@ -100,7 +98,7 @@ class PeriodicDoubleHarrisEquilibrium:
                 f"perturbation_mode must have 2 entries, got {len(self.perturbation_mode)}"
             )
         for entry in self.perturbation_mode:
-            _coerce_int(entry, name="perturbation_mode")
+            require_int(entry, name="perturbation_mode")
 
     def initial_state(self, grid: CartesianGrid) -> ReducedMHDState:
         require_positive("width must be positive", self.width)
@@ -247,23 +245,12 @@ def build_equilibrium(
     return active_registry.create(name, parameters)
 
 
-def _coerce_int(value: Any, *, name: str) -> int:
-    """Cast an exact integer value, rejecting booleans and fractional numbers."""
-    if isinstance(value, bool):
-        raise ValueError(f"parameter {name!r} must be an integer, got {value!r}")
-    if isinstance(value, Integral):
-        return int(value)
-    if isinstance(value, Real) and math.isfinite(float(value)) and float(value).is_integer():
-        return int(value)
-    raise ValueError(f"parameter {name!r} must be an integer, got {value!r}")
-
-
 def _coerce_like(default: Any, value: Any, *, name: str) -> Any:
     """Cast a TOML value to the type of the dataclass field default."""
     if isinstance(default, bool):
         return bool(value)
     if isinstance(default, int):
-        return _coerce_int(value, name=name)
+        return require_int(value, name=f"parameter {name!r}")
     if isinstance(default, float):
         return float(value)
     if isinstance(default, tuple):
@@ -271,7 +258,7 @@ def _coerce_like(default: Any, value: Any, *, name: str) -> Any:
             raise ValueError(f"parameter {name!r} must be a list")
         element = type(default[0]) if default else float
         if element is int:
-            return tuple(_coerce_int(item, name=name) for item in value)
+            return tuple(require_int(item, name=f"parameter {name!r}") for item in value)
         return tuple(element(item) for item in value)
     return value
 
