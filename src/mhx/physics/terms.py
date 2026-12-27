@@ -14,6 +14,7 @@ from typing import Any, ClassVar, Protocol
 import jax.numpy as jnp
 
 from mhx.numerics.spectral import fft_derivative, gradient, laplacian
+from mhx.physics.equilibria import _dataclass_factory
 from mhx.state import ReducedMHDParams, ReducedMHDState
 from mhx.versioning import PHYSICS_API_VERSION
 
@@ -216,10 +217,13 @@ class PhysicsRegistry:
 def default_physics_registry() -> PhysicsRegistry:
     """Return the built-in physics-term registry."""
     registry = PhysicsRegistry()
-    registry.register("electron_pressure_tensor", _electron_pressure_tensor_factory)
-    registry.register("hyper_resistivity", _hyper_resistivity_factory)
-    registry.register("toy_hall_ohm", _toy_hall_ohm_factory)
-    registry.register("vorticity_drag", _vorticity_drag_factory)
+    for cls in (
+        ElectronPressureTensorTerm,
+        HyperResistivityTerm,
+        ToyHallOhmTerm,
+        VorticityDragTerm,
+    ):
+        registry.register(cls.name, _dataclass_factory(cls))
     return registry
 
 
@@ -325,30 +329,6 @@ def apply_physics_terms(
         psi = psi + addition.psi
         omega = omega + addition.omega
     return ReducedMHDState(psi=psi, omega=omega)
-
-
-def _hyper_resistivity_factory(parameters: Mapping[str, Any]) -> HyperResistivityTerm:
-    return HyperResistivityTerm(
-        eta4=float(parameters.get("eta4", 0.0)),
-        nu4=float(parameters.get("nu4", 0.0)),
-    )
-
-
-def _vorticity_drag_factory(parameters: Mapping[str, Any]) -> VorticityDragTerm:
-    return VorticityDragTerm(rate=float(parameters.get("rate", 0.0)))
-
-
-def _electron_pressure_tensor_factory(
-    parameters: Mapping[str, Any],
-) -> ElectronPressureTensorTerm:
-    return ElectronPressureTensorTerm(
-        chi_x=float(parameters.get("chi_x", 0.0)),
-        chi_y=float(parameters.get("chi_y", 0.0)),
-    )
-
-
-def _toy_hall_ohm_factory(parameters: Mapping[str, Any]) -> ToyHallOhmTerm:
-    return ToyHallOhmTerm(ion_skin_depth=float(parameters.get("ion_skin_depth", 0.0)))
 
 
 def _poisson_bracket(

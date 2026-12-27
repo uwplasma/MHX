@@ -15,7 +15,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
-from mhx._checks import is_traced, nan_unless, require_nonnegative, to_host
+from mhx._checks import is_known, is_traced, nan_unless, require_nonnegative, to_host
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, total_energy, trajectory_energies
 from mhx.diagnostics.reduced_mhd import check_resolved_mode
@@ -285,7 +285,7 @@ class Simulation:
                 object.__setattr__(self, "integrator", "if_rk3")
             if self.integrator not in ("if_rk3", "etdrk4"):
                 raise ValueError("3D integrator must be 'if_rk3' or 'etdrk4'")
-            if len(self.lower) == 2:
+            if len(self.lower) == len(self.upper) == 2:
                 object.__setattr__(self, "lower", (*self.lower, 0.0))
                 object.__setattr__(self, "upper", (*self.upper, 2.0 * math.pi))
             self._validate_time_settings()
@@ -368,6 +368,20 @@ class Simulation:
                 "dt and t_end set the number of steps and cannot be traced; to "
                 "differentiate in dt, use the functions of mhx.time_integrators"
             )
+        if not len(self.lower) == len(self.upper) == len(self.shape):
+            raise ValueError("lower, upper and shape must have the same length")
+        for low, high in zip(self.lower, self.upper, strict=True):
+            if (is_known(low) and not np.all(np.isfinite(low))) or (
+                is_known(high) and not np.all(np.isfinite(high))
+            ):
+                raise ValueError("lower and upper must be finite")
+            length = high - low
+            # A traced value has no sign yet, so that the box stays differentiable.
+            if is_known(length):
+                if not np.all(np.isfinite(length)):
+                    raise ValueError("lower and upper must be finite")
+                if np.any(np.asarray(length) <= 0.0):
+                    raise ValueError("upper must exceed lower in every direction")
         require_nonnegative(self._dissipation_coefficients())
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")

@@ -501,3 +501,70 @@ def test_supported_model_settings_are_still_accepted() -> None:
         forcing=object(),
     )
     mhx.Simulation(terms=(object(),), dealiasing="none")
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"resistivity": -0.05}, "resistivity must be non-negative, got -0.05"),
+        ({"viscosity": -0.05}, "viscosity must be non-negative, got -0.05"),
+        (
+            {"equations": "mhd3d", "bulk_viscosity": -1.0},
+            "bulk_viscosity must be non-negative, got -1.0",
+        ),
+        ({"upper": (0.0, 1.0)}, "upper must exceed lower"),
+        ({"equations": "mhd3d", "lower": (0.0,) * 3, "upper": (1.0, 1.0, 0.0)}, "upper must"),
+        ({"equations": "mhd3d", "lower": (2.0,) * 3, "upper": (1.0,) * 3}, "upper must"),
+        ({"equations": "mhd3d", "lower": (0.0,) * 3}, "same length"),
+        ({"resistivity": float("nan")}, "resistivity must be finite, got nan"),
+        ({"resistivity": float("inf")}, "resistivity must be finite, got inf"),
+        ({"viscosity": float("nan")}, "viscosity must be finite, got nan"),
+        ({"viscosity": float("inf")}, "viscosity must be finite, got inf"),
+        (
+            {"equations": "mhd3d", "bulk_viscosity": float("nan")},
+            "bulk_viscosity must be finite, got nan",
+        ),
+        (
+            {"equations": "mhd3d", "bulk_viscosity": float("inf")},
+            "bulk_viscosity must be finite, got inf",
+        ),
+        ({"upper": (float("nan"), 1.0)}, "lower and upper must be finite"),
+        ({"upper": (float("inf"), 1.0)}, "lower and upper must be finite"),
+        ({"lower": (float("-inf"), 0.0)}, "lower and upper must be finite"),
+    ],
+)
+def test_impossible_boxes_and_coefficients_are_rejected(settings, message) -> None:
+    shape = (8, 8, 4) if "equations" in settings else (8, 8)
+    with pytest.raises(ValueError, match=message):
+        mhx.Simulation(shape=shape, **settings)
+
+
+def test_traced_coefficients_and_boxes_check_known_values_per_argument() -> None:
+    mhx.Simulation(shape=(8, 8), resistivity=0.0, viscosity=0.0)
+
+    @jax.jit
+    def traced_ok(eta, nu, lx):
+        sim = mhx.Simulation(
+            shape=(8, 8),
+            lower=(0.0, 0.0),
+            upper=(lx, 1.0),
+            resistivity=eta,
+            viscosity=nu,
+        )
+        return sim.resistivity + sim.viscosity + sim.upper[0]
+
+    assert float(traced_ok(jnp.array(0.0), jnp.array(1.0e-3), jnp.array(2.0))) == pytest.approx(
+        2.001
+    )
+
+    with pytest.raises(ValueError, match="viscosity must be non-negative, got -0.01"):
+        jax.jit(lambda eta: mhx.Simulation(shape=(8, 8), resistivity=eta, viscosity=-0.01).dt)(
+            jnp.array(1.0e-3)
+        )
+
+    with pytest.raises(ValueError, match="lower and upper must be finite"):
+        jax.jit(
+            lambda hi: mhx.Simulation(
+                shape=(8, 8), lower=(float("nan"), 0.0), upper=(hi, 1.0)
+            ).dt
+        )(jnp.array(1.0))

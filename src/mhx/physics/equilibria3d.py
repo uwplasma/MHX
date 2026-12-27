@@ -37,6 +37,12 @@ class SingleModeEquilibrium:
 
     name: ClassVar[str] = "single_mode_3d"
 
+    def __post_init__(self) -> None:
+        if len(self.mode) != 3:
+            raise ValueError(f"mode must have 3 entries, got {len(self.mode)}")
+        if self.mode[1] != 0:
+            raise ValueError("mode_y must be 0: a y-directed field that varies in y has divergence")
+
     def initial_fields(self, shape: tuple[int, int, int]) -> tuple[Array, Array]:
         x, y, z = _grid(shape)
         del y
