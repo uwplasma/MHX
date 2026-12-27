@@ -11,6 +11,7 @@ from mhx.physics.equilibria import (
     build_equilibrium,
     default_equilibrium_registry,
 )
+from mhx.physics.tearing import harris_tearing_growth_rate
 from mhx.physics.terms import (
     PHYSICS_API_VERSION,
     PHYSICS_ENTRY_POINT_GROUP,
@@ -50,6 +51,7 @@ __all__ = [
     "build_physics_terms",
     "default_equilibrium_registry",
     "default_physics_registry",
+    "harris_tearing_growth_rate",
     "load_physics_entry_points",
     "load_physics_plugin_modules",
 ]

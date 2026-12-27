@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import solvax
 from jaxtyping import Array
 
+from mhx._checks import require_positive
 from mhx.state import ReducedMHDTrajectory
 
 StateT = TypeVar("StateT")
@@ -65,8 +66,7 @@ def backward_euler_step(
     false the value is still returned, but its derivative is NaN.
     ``preconditioner`` must be linear; it also preconditions the derivative.
     """
-    if dt <= 0.0:
-        raise ValueError("dt must be positive")
+    require_positive("dt must be positive", dt)
 
     def residual(candidate: StateT) -> StateT:
         candidate_rhs = rhs(candidate)
@@ -123,8 +123,7 @@ def evolve_backward_euler(
     """Evolve a PyTree with backward Euler and retain solver diagnostics."""
     if steps < 1:
         raise ValueError("steps must be >= 1")
-    if dt <= 0.0:
-        raise ValueError("dt must be positive")
+    require_positive("dt must be positive", dt)
     if save_every < 1:
         raise ValueError("save_every must be >= 1")
     stride = min(save_every, steps)
