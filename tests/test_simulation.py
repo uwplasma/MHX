@@ -568,3 +568,15 @@ def test_traced_coefficients_and_boxes_check_known_values_per_argument() -> None
                 shape=(8, 8), lower=(float("nan"), 0.0), upper=(hi, 1.0)
             ).dt
         )(jnp.array(1.0))
+
+    lo, hi = jnp.array(2.0), jnp.array(1.0)
+
+    def reversed_box(x):
+        return mhx.Simulation(
+            shape=(8, 8), lower=(lo, 0.0), upper=(hi, 1.0), viscosity=x
+        ).viscosity
+
+    with pytest.raises(ValueError, match="upper must exceed lower"):
+        reversed_box(0.01)
+    with pytest.raises(ValueError, match="upper must exceed lower"):
+        jax.jit(reversed_box)(0.01)

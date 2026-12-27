@@ -152,3 +152,30 @@ def test_quotes_and_backslashes_survive_a_toml_round_trip(tmp_path: Path) -> Non
     path.write_text(original.to_toml(), encoding="utf-8")
 
     assert load_config(path) == original
+
+
+@pytest.mark.parametrize(
+    ("toml_text", "section"),
+    [
+        ("mesh = false\n", "mesh"),
+        ("physics = []\n", "physics"),
+        ("time = 0\n", "time"),
+        ('diagnostics = ""\n', "diagnostics"),
+        ("numerics = 0\n", "numerics"),
+        ("[physics]\nequilibrium_parameters = false\n", "equilibrium_parameters"),
+        ("[physics]\nterm_parameters = []\n", "term_parameters"),
+    ],
+)
+def test_non_table_config_sections_raise_instead_of_defaulting(
+    tmp_path: Path, toml_text: str, section: str
+) -> None:
+    path = tmp_path / "bad.toml"
+    path.write_text(toml_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"\[{section}\] must be a table"):
+        load_config(path)
+
+
+def test_explicit_none_section_raises_while_absent_section_uses_default() -> None:
+    assert RunConfig.from_mapping({}) == RunConfig()
+    with pytest.raises(ValueError, match=r"\[mesh\] must be a table"):
+        RunConfig.from_mapping({"mesh": None})
