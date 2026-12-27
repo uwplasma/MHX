@@ -230,6 +230,62 @@ def test_bad_box_raises_or_makes_a_traced_run_invalid(equations) -> None:
     assert jnp.isfinite(gradient)
 
 
+def _run_in_box(equations, low, high):
+    planar = equations == "reduced_mhd"
+    return _orszag_tang(
+        equations=equations,
+        shape=(8, 8) if planar else (8, 8, 8),
+        equilibrium=OrszagTangEquilibrium() if planar else mhx.OrszagTang3DEquilibrium(),
+        dt=1.0e-3,
+        t_end=2.0e-3,
+        lower=low[:2] if planar else low,
+        upper=high[:2] if planar else high,
+    )
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_single_precision_bound_does_not_round_another_axis(equations) -> None:
+    # Near 1e8 the spacing of float32 is 8, so the first length would round to zero.
+    def run(high):
+        return _run_in_box(equations, (1.0e8, high.dtype.type(0), 0.0), (1.0e8 + 4.0, high, 6.0))
+
+    energies = []
+    for dtype in (jnp.float32, jnp.float64):
+        assert run(dtype(5)).valid is True
+        energy, (valid, _) = jax.jit(_energy_and_flags(run))(dtype(5))
+        assert valid
+        energies.append(energy)
+    np.testing.assert_allclose(energies[0], energies[1], rtol=1.0e-6)
+
+
+@pytest.mark.parametrize("equations", ["reduced_mhd", "mhd3d", "compressible"])
+def test_integer_length_that_wraps_is_invalid(equations) -> None:
+    def run(high):
+        kind = high.dtype.type
+        low = 6 if kind == jnp.uint32 else -2_000_000_000
+        return _run_in_box(equations, (kind(low), kind(0), kind(0)), (high, kind(5), kind(6)))
+
+    traced = jax.jit(_energy_and_flags(run))
+    # Reversed unsigned bounds give a large positive length.
+    for bad in (2, 6):
+        with pytest.raises(ValueError, match="must exceed lower"):
+            run(jnp.uint32(bad))
+        energy, (valid, _) = traced(jnp.uint32(bad))
+        assert not valid
+        assert jnp.isnan(energy)
+    # Signed bounds in order, too far apart for their type, give a negative one.
+    if equations == "reduced_mhd":  # The 2D grid refuses it.
+        with pytest.raises(ValueError, match="must exceed"):
+            run(jnp.int32(2_000_000_000))
+    else:
+        assert run(jnp.int32(2_000_000_000)).valid is False
+    assert not traced(jnp.int32(2_000_000_000))[1][0]
+    assert run(jnp.uint32(10)).valid is True
+    energy, (valid, _) = traced(jnp.uint32(10))
+    assert valid
+    assert jnp.isfinite(energy)
+
+
 def _run_with_term(term, name):
     return lambda value: _orszag_tang(terms=(term(**{name: value}),))
 
