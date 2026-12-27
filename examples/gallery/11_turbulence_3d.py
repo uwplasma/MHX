@@ -210,8 +210,12 @@ diagnostics = {
     "final_kinetic_energy": float(final_energy["kinetic"]),
     "final_magnetic_energy": float(final_energy["magnetic"]),
     "final_cross_helicity": float(final_energy["cross_helicity"]),
-    "final_magnetic_divergence_linf": float(mhd3d.divergence_linf(final_state.b_hat, k)),
-    "final_velocity_divergence_linf": float(mhd3d.divergence_linf(final_state.v_hat, k)),
+    "final_magnetic_divergence_linf": float(
+        mhd3d.divergence_linf(final_state.b_hat, k, shape=SHAPE)
+    ),
+    "final_velocity_divergence_linf": float(
+        mhd3d.divergence_linf(final_state.v_hat, k, shape=SHAPE)
+    ),
 }
 config = {
     "equations": "mhd3d",

@@ -80,7 +80,7 @@ The default reduced-MHD run uses the diagnostic registry entries `energy`,
 | `initial_mode_amplitude` | Initial normalized magnetic-flux Fourier amplitude. |
 | `final_mode_amplitude` | Final normalized magnetic-flux Fourier amplitude. |
 | `gamma_fit` | Least-squares exponential growth/decay rate. |
-| `final_magnetic_divergence_linf` | Final spectral $\|\nabla\cdot B_\perp\|_\infty$ check. |
+| `final_magnetic_divergence_linf` | Final divergence check: $\|\nabla\cdot B_\perp\|_\infty$ over the grid in 2D, the largest Fourier amplitude $\max_k \lvert k\cdot B_k\rvert$ in 3D. |
 
 ## Figures
 
