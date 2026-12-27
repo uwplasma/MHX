@@ -15,6 +15,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
+from mhx._checks import is_known, require_nonnegative
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
 from mhx.diagnostics.reduced_mhd import check_resolved_mode
@@ -354,20 +355,21 @@ class Simulation:
         if not len(self.lower) == len(self.upper) == len(self.shape):
             raise ValueError("lower, upper and shape must have the same length")
         for low, high in zip(self.lower, self.upper, strict=True):
+            if (is_known(low) and not np.all(np.isfinite(low))) or (
+                is_known(high) and not np.all(np.isfinite(high))
+            ):
+                raise ValueError("lower and upper must be finite")
             length = high - low
             # A traced value has no sign yet, so that the box stays differentiable.
-            if not isinstance(length, jax.core.Tracer):
-                if not (np.isfinite(low) and np.isfinite(high) and np.isfinite(length)):
+            if is_known(length):
+                if not np.all(np.isfinite(length)):
                     raise ValueError("lower and upper must be finite")
-                if length <= 0.0:
+                if np.any(np.asarray(length) <= 0.0):
                     raise ValueError("upper must exceed lower in every direction")
-        for name in ("resistivity", "viscosity", "bulk_viscosity"):
-            value = getattr(self, name)
-            if not isinstance(value, jax.core.Tracer):
-                if not np.isfinite(value):
-                    raise ValueError(f"{name} must be finite")
-                if value < 0.0:
-                    raise ValueError(f"{name} must be non-negative")
+        require_nonnegative(
+            (name, getattr(self, name))
+            for name in ("resistivity", "viscosity", "bulk_viscosity")
+        )
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
         if self.t_end <= 0.0:
