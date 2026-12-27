@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from difflib import get_close_matches
 from pathlib import Path
@@ -27,18 +28,33 @@ def _tuple_from(value: Any, *, length: int, name: str, cast: type) -> tuple[Any,
     return values
 
 
+def _section_mapping(mapping: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    """Return a section table if present, or raise when an explicit entry is not a table."""
+    if name not in mapping:
+        return None
+    value = mapping[name]
+    if not isinstance(value, Mapping):
+        raise ValueError(f"[{name}] must be a table, got {type(value).__name__}")
+    return value
+
+
 def _known_keys(
-    mapping: dict[str, Any] | None, cls: type, section: str = "", extra: str = ""
+    mapping: Mapping[str, Any] | None, cls: type, section: str = "", extra: str = ""
 ) -> dict[str, Any]:
-    """Return the table, or raise on a key that the section does not have."""
+    """Return the table, or raise on a non-table or unknown key."""
+    if mapping is None:
+        return {}
+    if not isinstance(mapping, Mapping):
+        place = f"[{section}]" if section else "configuration"
+        raise ValueError(f"{place} must be a table, got {type(mapping).__name__}")
     known = [item.name for item in fields(cls)] + [extra] * bool(extra)
-    for key in mapping or {}:
+    for key in mapping:
         if key not in known:
             close = get_close_matches(str(key), known, n=1)
             hint = f"did you mean {close[0]!r}?" if close else f"known: {', '.join(known)}"
             place = f"in [{section}]" if section else "at the top level"
             raise ValueError(f"unknown configuration key {key!r} {place}; {hint}")
-    return dict(mapping or {})
+    return dict(mapping)
 
 
 @dataclass(frozen=True)
@@ -178,12 +194,23 @@ class PhysicsConfig:
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> PhysicsConfig:
         mapping = _known_keys(mapping, cls, "physics")
+        raw_eq_params = _section_mapping(mapping, "equilibrium_parameters") or {}
+        raw_term_params = _section_mapping(mapping, "term_parameters") or {}
+        term_parameters: dict[str, dict[str, float]] = {}
+        for name, parameters in raw_term_params.items():
+            if not isinstance(parameters, Mapping):
+                raise ValueError(
+                    f"[physics.term_parameters.{name}] must be a table, "
+                    f"got {type(parameters).__name__}"
+                )
+            term_parameters[str(name)] = {
+                str(key): float(value) for key, value in parameters.items()
+            }
         return cls(
             model=str(mapping.get("model", cls.model)),
             equilibrium=str(mapping.get("equilibrium", cls.equilibrium)),
             equilibrium_parameters={
-                str(key): _parameter_value(value)
-                for key, value in mapping.get("equilibrium_parameters", {}).items()
+                str(key): _parameter_value(value) for key, value in raw_eq_params.items()
             },
             resistivity=float(mapping.get("resistivity", cls.resistivity)),
             viscosity=float(mapping.get("viscosity", cls.viscosity)),
@@ -207,10 +234,7 @@ class PhysicsConfig:
                 )
             ),
             rhs_terms=tuple(str(item) for item in mapping.get("rhs_terms", cls.rhs_terms)),
-            term_parameters={
-                str(name): {str(key): float(value) for key, value in parameters.items()}
-                for name, parameters in mapping.get("term_parameters", {}).items()
-            },
+            term_parameters=term_parameters,
         ).validated()
 
     def validated(self) -> PhysicsConfig:
@@ -407,17 +431,19 @@ class RunConfig:
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any]) -> RunConfig:
         require_supported_api_version(context="RunConfig loader")
+        if not isinstance(mapping, Mapping):
+            raise ValueError(f"configuration must be a table, got {type(mapping).__name__}")
         mapping = _known_keys(mapping, cls, extra="api_version")
         if "api_version" in mapping:
             require_supported_api_version(str(mapping["api_version"]), context="RunConfig loader")
         return cls(
             name=str(mapping.get("name", cls.name)),
             output_dir=Path(mapping.get("output_dir", cls.output_dir)),
-            mesh=MeshConfig.from_mapping(mapping.get("mesh")),
-            time=TimeConfig.from_mapping(mapping.get("time")),
-            physics=PhysicsConfig.from_mapping(mapping.get("physics")),
-            numerics=NumericsConfig.from_mapping(mapping.get("numerics")),
-            diagnostics=DiagnosticsConfig.from_mapping(mapping.get("diagnostics")),
+            mesh=MeshConfig.from_mapping(_section_mapping(mapping, "mesh")),
+            time=TimeConfig.from_mapping(_section_mapping(mapping, "time")),
+            physics=PhysicsConfig.from_mapping(_section_mapping(mapping, "physics")),
+            numerics=NumericsConfig.from_mapping(_section_mapping(mapping, "numerics")),
+            diagnostics=DiagnosticsConfig.from_mapping(_section_mapping(mapping, "diagnostics")),
         ).validated()
 
     def validated(self) -> RunConfig:

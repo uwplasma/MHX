@@ -66,7 +66,8 @@ def require_nonnegative(values: Iterable[tuple[str, Any]]) -> None:
     """
     for name, value in values:
         if is_known(value):
-            if not np.all(np.isfinite(value)):
+            array = np.asarray(value)
+            if not np.all(np.isfinite(array)):
                 raise ValueError(f"{name} must be finite, got {value}")
-            if np.any(np.asarray(value) < 0.0):
+            if np.any(array < 0.0):
                 raise ValueError(f"{name} must be non-negative, got {value}")
