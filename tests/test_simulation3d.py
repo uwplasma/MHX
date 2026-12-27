@@ -168,3 +168,19 @@ def test_taylor_green_traced_box_propagates_nan_when_sides_differ() -> None:
     v_bad, b_bad = init_fields(jnp.array(1.0e-9), jnp.array(2.0e-9), jnp.array(1.0e-9))
     assert jnp.all(jnp.isnan(v_bad))
     assert jnp.all(jnp.isnan(b_bad))
+
+
+@pytest.mark.parametrize("equations", ["mhd3d", "compressible"])
+def test_plot_uses_the_wavevectors_of_the_box(equations, tmp_path, monkeypatch) -> None:
+    box = (4.0, 5.0, 6.0)
+    result = make_simulation(equations=equations, lower=(0.0,) * 3, upper=box, t_end=0.01).run()
+    used = []
+    wavevectors = mhd3d.wavevectors
+
+    def record(shape, lengths):
+        used.append(lengths)
+        return wavevectors(shape, lengths)
+
+    monkeypatch.setattr(mhd3d, "wavevectors", record)
+    result.plot(tmp_path / "summary.png")
+    assert used == [box]

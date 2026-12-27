@@ -366,8 +366,9 @@ $$
 $$
 
 `mode_amplitude` returns $|\hat\psi_k|=|\tilde\psi_1|/2$. The helper
-`reconnected_flux_amplitude(state, mode=...)` returns $2|\hat\psi_k|$, so the
-cosine amplitude is recovered exactly for single-mode tests. Given local
+`reconnected_flux_amplitude(state, mode=...)` sums $|\hat\psi|$ over the signs of
+both mode numbers, so the amplitude $A$ is recovered exactly for
+$A\cos(k\cdot x)$ and for the seed $A\cos(k_x x)\cos(k_y y)$. Given local
 magnetic shear $B_y'(0)$, the Rutherford full-width proxy is
 
 $$

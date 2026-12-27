@@ -19,7 +19,7 @@ from mhx.physics import (
     ToyHallOhmTerm,
     VorticityDragTerm,
 )
-from mhx.physics.equilibria import OrszagTangEquilibrium
+from mhx.physics.equilibria import OrszagTangEquilibrium, ZeroEquilibrium
 
 BASE = {
     "resistivity": 1.0e-2,
@@ -312,6 +312,36 @@ def test_missing_growth_rate_leaves_the_energy_and_its_gradient(window, samples)
     (plain, _), slope = derivative(1.0e-2, "energy")
     assert float(value) == pytest.approx(float(plain), rel=1.0e-14)
     assert float(gradient) == pytest.approx(float(slope), rel=1.0e-12)
+
+
+def test_growth_rate_of_a_traced_run_is_that_of_a_normal_run() -> None:
+    """A mode that stays zero has no rate: None in a normal run, NaN in a traced one."""
+
+    def growth(resistivity, equilibrium):
+        settings = DiagnosticsConfig(quantities=("mode_growth",), mode=(1, 1))
+        run = _orszag_tang(resistivity=resistivity, equilibrium=equilibrium, diagnostics=settings)
+        found = run.diagnostics
+        return found["final_total_energy"], (
+            run.valid, found["gamma_fit"], found["fit_sample_count"]
+        )
+
+    seeded = mhx.PeriodicDoubleHarrisEquilibrium(
+        perturbation_amplitude=1.0e-2, perturbation_mode=(1, 1)
+    )
+    derivative = jax.jit(jax.value_and_grad(growth, has_aux=True), static_argnums=1)
+    _, (_, rate, count) = growth(1.0e-2, seeded)
+    (_, (valid, traced_rate, traced_count)), _ = derivative(1.0e-2, seeded)
+    assert valid
+    assert float(traced_rate) == pytest.approx(rate, rel=1.0e-9)
+    assert float(traced_count) == count == 2.0
+
+    _, (_, rate, count) = growth(1.0e-2, ZeroEquilibrium())
+    assert rate is None
+    assert count == 0.0
+    (energy, (valid, rate, count)), gradient = derivative(1.0e-2, ZeroEquilibrium())
+    assert valid
+    assert jnp.isnan(rate)
+    assert count == energy == gradient == 0.0
 
 
 def test_runs_without_a_stability_estimate_do_not_flag_the_time_step() -> None:
