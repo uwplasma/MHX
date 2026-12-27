@@ -35,6 +35,10 @@ real-space products. That one addition reproduces the
 $\mathbf{j}\times\mathbf{B}_0$ force and the $\mathbf{B}_0$ advection in
 the induction equation, with no separate terms.
 
+`forcing` adds a constant force to both equations. MHX projects and filters it like
+the initial fields, so its gradient part, which the pressure would cancel, and its
+modes above the two-thirds filter have no effect.
+
 ## Where the equations come from
 
 Start from compressible visco-resistive MHD and take the constant-density
