@@ -334,10 +334,10 @@ def run_mhd3d(simulation) -> MHD3DResult:
         "final_magnetic_energy": float(final_energy["magnetic"]),
         "final_cross_helicity": float(final_energy["cross_helicity"]),
         "final_magnetic_divergence_linf": float(
-            mhd3d.divergence_linf(final_state.b_hat, k)
+            mhd3d.divergence_linf(final_state.b_hat, k, shape=shape)
         ),
         "final_velocity_divergence_linf": float(
-            mhd3d.divergence_linf(final_state.v_hat, k)
+            mhd3d.divergence_linf(final_state.v_hat, k, shape=shape)
         ),
     }
     require_finite_energy(diagnostics["final_total_energy"], chunks.dt_warning)

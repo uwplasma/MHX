@@ -25,6 +25,7 @@ from mhx.diagnostics import (
     trajectory_energies,
     trajectory_mode_amplitude,
 )
+from mhx.diagnostics import reduced_mhd as reduced_mhd_diagnostics
 from mhx.equations.arakawa_reduced_mhd import arakawa_reduced_mhd_rhs
 from mhx.equations.reduced_mhd import (
     current_density,
@@ -215,6 +216,36 @@ def test_ideal_arakawa_rhs_conserves_the_energy(shape) -> None:
     rhs = arakawa_reduced_mhd_rhs(state, params, lengths=lengths)
     energy, rate = jax.jvp(lambda s: total_energy(s, lengths=lengths), (state,), (rhs,))
     assert abs(float(rate)) < 1.0e-12 * float(energy)
+
+
+def test_energy_diagnostic_transforms_only_the_states_it_reports(monkeypatch) -> None:
+    psi, omega = jax.random.normal(jax.random.PRNGKey(1), (2, 7, 8, 10))
+    trajectory = ReducedMHDTrajectory(
+        times=jnp.arange(1.0, 8.0), states=ReducedMHDState(psi=psi, omega=omega)
+    )
+    lengths = (2.0, 3.0)
+    history = trajectory_energies(trajectory, lengths=lengths)
+    energies = []
+    original = reduced_mhd_diagnostics._mode_energy
+
+    def counted(field, **options):
+        energies.append(field.shape)
+        return original(field, **options)
+
+    monkeypatch.setattr(reduced_mhd_diagnostics, "_mode_energy", counted)
+    diagnostics = compute_reduced_mhd_diagnostics(
+        trajectory,
+        initial_state=ReducedMHDState(psi=psi[0], omega=omega[0]),
+        lengths=lengths,
+        quantities=("energy",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["initial_total_energy"] == float(history["total"][0])
+    for name in ("total", "magnetic", "kinetic"):
+        assert diagnostics[f"final_{name}_energy"] == float(history[name][-1])
+    # Magnetic and kinetic, for the initial and the final state.
+    assert len(energies) == 4
 
 
 def test_linear_tearing_smoke_runs_and_reports_energy() -> None:

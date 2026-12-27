@@ -74,9 +74,15 @@ def project(field_hat: Array, k: Array) -> Array:
     return field_hat - k * (divergence / safe)[None]
 
 
-def divergence_linf(field_hat: Array, k: Array) -> Array:
-    """Return the maximum spectral divergence magnitude."""
-    return jnp.max(jnp.abs(jnp.sum(k * field_hat, axis=0)))
+def divergence_linf(field_hat: Array, k: Array, *, shape: tuple[int, int, int]) -> Array:
+    """Return the largest Fourier amplitude ``max_k |k . f_k|`` of the divergence.
+
+    ``f_k = field_hat / (nx ny nz)`` are the coefficients of the field in physical
+    units, so the value does not depend on the grid size. The maximum is over
+    wavevectors, not over grid points.
+    """
+    points = shape[0] * shape[1] * shape[2]
+    return jnp.max(jnp.abs(jnp.sum(k * field_hat, axis=0))) / points
 
 
 def mhd3d_nonlinear(

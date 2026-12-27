@@ -265,7 +265,7 @@ def run_compressible(simulation) -> CompressibleResult:
     diagnostics: dict[str, object] = {
         "final_density_relative_spread": float(jnp.std(jnp.exp(lnrho))),
         "final_magnetic_divergence_linf": float(
-            mhd3d.divergence_linf(final.b_hat, k)
+            mhd3d.divergence_linf(final.b_hat, k, shape=shape)
         ),
         "final_velocity_max": float(
             jnp.max(

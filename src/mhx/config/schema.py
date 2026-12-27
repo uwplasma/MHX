@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from mhx._checks import require_positive
 from mhx.versioning import require_supported_api_version
 
 try:  # pragma: no cover - exercised only on Python 3.10.
@@ -72,8 +73,10 @@ class MeshConfig:
                 raise ValueError(f"mesh.{name} must have {len(self.shape)} entries")
         if any(points < 4 for points in self.shape):
             raise ValueError("mesh.shape entries must be >= 4")
-        if any(hi <= lo for lo, hi in zip(self.lower, self.upper, strict=True)):
-            raise ValueError("mesh.upper entries must exceed mesh.lower")
+        require_positive(
+            "mesh.upper entries must exceed mesh.lower",
+            *(hi - lo for lo, hi in zip(self.lower, self.upper, strict=True)),
+        )
         return self
 
 

@@ -35,7 +35,8 @@ def test_mhd3d_run_reports_plots_and_saves(tmp_path) -> None:
     assert result.diagnostics["final_total_energy"] < result.diagnostics[
         "initial_total_energy"
     ]
-    scale = float(np.max(np.abs(np.asarray(result.final_state.b_hat))))
+    points = np.prod(result.config["shape"])
+    scale = float(np.max(np.abs(np.asarray(result.final_state.b_hat)))) / points
     assert result.diagnostics["final_magnetic_divergence_linf"] < 1.0e-10 * scale
 
     figure = result.plot(tmp_path / "summary.png")

@@ -266,6 +266,10 @@ converge keeps its value and its `converged` flag, but its derivative is NaN. A
 converged step does not certify the linear solve of the gradient, so also check
 the gradient against finite differences.
 
+The box length and the time step are parameters like any other. For the box,
+build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
+a traced value, so keep both positive.
+
 `mhx.Simulation.run` itself is not differentiable. It wraps the core with
 timing, printing, and file output for convenience. Differentiable work calls
 the functional layer directly, as above.

@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import solvax
 from jaxtyping import Array
 
+from mhx._checks import require_positive
 from mhx.numerics.linear_operator import MatrixFreeOperator
 from mhx.numerics.spectral import spectral_wavenumbers
 from mhx.state import ReducedMHDParams, ReducedMHDState
@@ -66,10 +67,10 @@ def spectral_diffusion_preconditioner(
     Returns:
         A function that applies the inverse diffusion operator to a state.
     """
-    if dt <= 0.0:
-        raise ValueError("dt must be positive")
-    if len(lengths) != 2 or any(length <= 0.0 for length in lengths):
+    require_positive("dt must be positive", dt)
+    if len(lengths) != 2:
         raise ValueError("lengths must contain two positive entries")
+    require_positive("lengths must contain two positive entries", *lengths)
 
     def solve_field(field: Array, diffusivity: float) -> Array:
         array = jnp.asarray(field)
