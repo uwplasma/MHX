@@ -101,6 +101,11 @@ def detect_flux_critical_points(
     Optional Gaussian seed discovery suppresses grid-scale oscillations without
     changing the field used for Newton refinement or flux measurements. Excursion
     basins can then select islands with a declared minimum flux contrast and size.
+
+    ``lower`` is the position of the first sample. The samples of a
+    ``CartesianGrid`` sit at cell centers, so pass the first entry of each of
+    ``grid.axes()``, not ``grid.lower``. At most ``max_points`` points are
+    returned; ``return_report=True`` tells whether some were left out.
     """
     values = np.asarray(psi, dtype=np.float64)
     if backend not in {"numpy", "jax"}:

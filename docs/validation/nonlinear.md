@@ -278,13 +278,15 @@ X/O critical-point counts:
 
 $$
 A_s(t)=\frac{\|q_s(t)-q_b(t)\|_2}{\epsilon},\qquad
-\psi_\mathrm{rec}(t)=2\max_{0<|k_i|\le N_i/4}|\widehat{\delta\psi}_k(t)|,
+\psi_\mathrm{rec}(t)=\sum_{k\in\{(\pm m_x,\pm m_y)\}}|\widehat{\delta\psi}_k(t)|,
 \qquad
 W_m(t)=4\sqrt{\frac{|\psi_\mathrm{rec}(t)|}{|A|/a}},
 \qquad
 E(t)=\frac{1}{2}\langle |\nabla\psi|^2+|\nabla\phi|^2\rangle,\qquad
-\|j_z\|_\infty=\|-\nabla^2\psi\|_\infty .
+\|j_z\|_\infty=\|-\nabla^2\psi\|_\infty ,
 $$
+
+where $(m_x,m_y)\ne(0,0)$ is the dominant low mode ($|m_i|\le N_i/4$) maximizing $|\widehat{\delta\psi}_k(t)|$ and the sum runs over the unique signed combinations of $(m_x,m_y)$.
 
 This command is meant for bounded nonlinear evidence runs under laptop/CI
 budgets and for producing reviewer-visible movies before a full production
@@ -294,6 +296,11 @@ behavior. The reconnection proxy is deliberately stated as a **dominant
 low-mode perturbation-flux diagnostic** for periodic double-Harris validation:
 the configured seed-mode amplitude is archived separately as
 `seed_mode_reconnected_flux`, so mode transfer is visible rather than hidden.
+In the `64×64`, `t_end=30` long run below, the dominant mode is the `(2, 1)`
+seed only at `t = 0` (amplitude `1.0e-3`) and switches to `k_x = 0` (`(0, ±1)`)
+from the next saved time onward, so the reported flux amplification compares two
+different modes (the seed at `t = 0` against the dominant mode later) rather
+than the growth of the seed mode itself.
 The committed `64×64`, `t_end=30` evidence bundle gives
 `gamma_early = 0.118`, early amplification `5.27×`, maximum amplification
 `7.89×`, and zero measured total-energy increase. The result is stronger than

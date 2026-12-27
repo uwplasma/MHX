@@ -17,6 +17,7 @@ from rich.table import Table
 
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
+from mhx.diagnostics.reduced_mhd import check_resolved_mode
 from mhx.ensemble import EnsembleResult, component_record, run_ensemble
 from mhx.equations.reduced_mhd import (
     current_density,
@@ -99,10 +100,6 @@ class SimulationResult:
             "Final energy",
             f"{float(self.diagnostics['final_total_energy']):.6e}",
         )
-        table.add_row(
-            "Max |div B|",
-            f"{float(self.diagnostics['final_magnetic_divergence_linf']):.3e}",
-        )
         output.print(table)
 
     def save(self, path: str | Path) -> Path:
@@ -165,8 +162,7 @@ class SimulationResult:
             vmax=island_limit,
         )
         axes[0, 1].contour(
-            np.linspace(extent[0], extent[1], final_flux.shape[0]),
-            np.linspace(extent[2], extent[3], final_flux.shape[1]),
+            *self.grid.axes(),
             final_flux.T,
             colors="black",
             linewidths=0.4,
@@ -286,6 +282,7 @@ class Simulation:
             raise ValueError("shape must contain two grid sizes of at least 4")
         if self.integrator not in ("rk4", "backward_euler"):
             raise ValueError("integrator must be 'rk4' or 'backward_euler'")
+        check_resolved_mode(self.diagnostics.mode, self.shape)
         self._validate_time_settings()
 
     @classmethod
