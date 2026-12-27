@@ -5,13 +5,14 @@ from __future__ import annotations
 import jax.numpy as jnp
 from jaxtyping import Array
 
+from mhx._checks import require_positive
+
 
 def spectral_wavenumbers(points: int, length: float) -> Array:
     """Return angular FFT wavenumbers for a periodic axis."""
     if points < 2:
         raise ValueError("points must be >= 2")
-    if length <= 0.0:
-        raise ValueError("length must be positive")
+    require_positive("length must be positive", length)
     spacing = length / points
     return 2.0 * jnp.pi * jnp.fft.fftfreq(points, d=spacing)
 
