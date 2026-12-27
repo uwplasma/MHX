@@ -102,6 +102,11 @@ def mhd3d_nonlinear(
     transforms instead of 12 and 6: a trace of ``T`` is also a gradient, so only
     five of its entries are needed.
 
+    ``v`` and ``B`` must be divergence-free: apply :func:`project` to the initial
+    fields and to any force added to the result. Otherwise the two forms differ by
+    terms with the divergence, which the projection does not remove. Modes outside
+    ``mask`` are ignored here, so filter the fields as well.
+
     Both forms agree to rounding when ``mask`` removes every alias, as
     :func:`two_thirds_mask_rfft` does. With aliased products this form does not
     conserve energy, so ``mask`` must keep only modes ``|m| < n/3``.

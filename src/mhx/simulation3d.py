@@ -269,23 +269,19 @@ def run_mhd3d(simulation) -> MHD3DResult:
     state0 = jax.tree.map(lambda leaf: shard_spectral(leaf, mesh), state0)
     decay = mhd3d.decay_rates(params, k)
 
-    def nonlinear(state: MHD3DState) -> MHD3DState:
-        return mhd3d.mhd3d_nonlinear(
-            state, params, shape=shape, k=k, mask=mask, mesh=mesh
-        )
+    def resolved_force(field_hat: Array, force: Array | float) -> Array:
+        # As for the initial fields: pressure cancels the gradient part of a force, and
+        # B stays divergence-free. ``mhd3d_nonlinear`` is only right for such fields.
+        force = jnp.zeros(field_hat.shape, field_hat.dtype) + force
+        return shard_spectral(mhd3d.project(force, k) * mask, mesh)
 
-    forcing = getattr(simulation, "forcing", None)
+    forcing = simulation.forcing
     if forcing is not None:
+        forcing = jax.tree.map(resolved_force, state0, forcing)
 
-        def forced_nonlinear(state: MHD3DState) -> MHD3DState:
-            return mhd3d.mhd3d_nonlinear(
-                state, params, shape=shape, k=k, mask=mask, mesh=mesh
-            )
-
-        def nonlinear(state: MHD3DState) -> MHD3DState:
-            return jax.tree.map(
-                lambda r, f: r + f, forced_nonlinear(state), forcing
-            )
+    def nonlinear(state: MHD3DState) -> MHD3DState:
+        rhs = mhd3d.mhd3d_nonlinear(state, params, shape=shape, k=k, mask=mask, mesh=mesh)
+        return rhs if forcing is None else jax.tree.map(jnp.add, rhs, forcing)
 
     # The integrating factor treats diffusion exactly, so only waves limit the
     # step. ``stability`` is the integrator's limit on the imaginary axis.
