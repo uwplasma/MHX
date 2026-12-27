@@ -113,19 +113,19 @@ def mhd3d_nonlinear(
     fields_hat = jnp.stack((state.v_hat, state.b_hat)) * mask
     v, b = pifft3(fields_hat, shape=shape, mesh=mesh)
     b = b + jnp.asarray(params.guide_field, dtype=b.dtype)[:, None, None, None]
-
-    def stress(i: int, j: int) -> Array:
-        return v[i] * v[j] - b[i] * b[j]
-
-    t_zz = stress(2, 2)
+    # Unpacked once: each new slice of a field would be kept again for the reverse pass.
+    (vx, vy, vz), (bx, by, bz) = v, b
+    t_zz = vz * vz - bz * bz
     products = jnp.stack(
         (
-            stress(0, 0) - t_zz,
-            stress(1, 1) - t_zz,
-            stress(0, 1),
-            stress(0, 2),
-            stress(1, 2),
-            *jnp.cross(v, b, axis=0),
+            vx * vx - bx * bx - t_zz,
+            vy * vy - by * by - t_zz,
+            vx * vy - bx * by,
+            vx * vz - bx * bz,
+            vy * vz - by * bz,
+            vy * bz - vz * by,
+            vz * bx - vx * bz,
+            vx * by - vy * bx,
         )
     )
     products_hat = pfft3(products, mesh=mesh) * mask

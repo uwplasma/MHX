@@ -213,3 +213,47 @@ def test_gradient_through_the_flux_form_matches_differences() -> None:
         value, step = 1.0e-2, 1.0e-5
         difference = (function(value + step) - function(value - step)) / (2.0 * step)
         assert float(jax.grad(function)(value)) == pytest.approx(float(difference), rel=1.0e-7)
+
+
+@pytest.mark.parametrize("dealiasing", ["two_thirds", "none"])
+def test_box_gradient_is_the_same_alone_compiled_and_in_a_batch(dealiasing) -> None:
+    state = to_spectral_state(
+        ReducedMHDState(*(spectral_filter(f) for f in jax.tree.leaves(_white_noise_2d((12, 12)))))
+    )
+    params = ReducedMHDParams(resistivity=1.0e-2, viscosity=1.0e-2)
+
+    def final_flux(lengths: jax.Array) -> jax.Array:
+        final = evolve_rk4(
+            state,
+            lambda s: reduced_mhd_rhs_spectral(
+                s, params, lengths=tuple(lengths), dealiasing=dealiasing, ny=12
+            ),
+            dt=1.0e-3,
+            steps=10,
+            save_every=10,
+        ).states
+        return jnp.sum(jnp.abs(final.psi) ** 2)
+
+    boxes = jnp.array([[2.0, 3.0], [2.5, 3.0], [2.0, 4.0]])
+    alone = jnp.stack([jax.grad(final_flux)(box) for box in boxes])
+    step = 1.0e-5
+    for axis in range(2):
+        shift = step * jnp.eye(2)[axis]
+        difference = (final_flux(boxes[0] + shift) - final_flux(boxes[0] - shift)) / (2.0 * step)
+        assert float(alone[0, axis]) == pytest.approx(float(difference), rel=1.0e-6)
+    compiled = jnp.stack([jax.jit(jax.grad(final_flux))(box) for box in boxes])
+    batched = jax.jit(jax.vmap(jax.grad(final_flux)))(boxes)
+    np.testing.assert_allclose(compiled, alone, rtol=1.0e-10)
+    np.testing.assert_allclose(batched, alone, rtol=1.0e-10)
+
+
+def test_3d_reverse_pass_keeps_each_field_component_once() -> None:
+    shape = (8, 8, 8)
+    mask = mhd3d.two_thirds_mask_rfft(shape)
+    state, k = _white_noise_3d(shape, mask)
+    params = MHD3DParams(viscosity=0.0, resistivity=0.0)
+    _, pullback = jax.vjp(
+        lambda s: mhd3d.mhd3d_nonlinear(s, params, shape=shape, k=k, mask=mask), state
+    )
+    kept = sum(leaf.size for leaf in jax.tree.leaves(pullback) if leaf.shape[-3:] == shape)
+    assert kept == 6 * 8**3
