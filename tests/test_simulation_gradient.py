@@ -230,7 +230,7 @@ def test_bad_box_raises_or_makes_a_traced_run_invalid(equations) -> None:
     assert jnp.isfinite(gradient)
 
 
-def _run_in_box(equations, low, high):
+def _run_in_box(equations, low, high, **options):
     planar = equations == "reduced_mhd"
     return _orszag_tang(
         equations=equations,
@@ -240,6 +240,7 @@ def _run_in_box(equations, low, high):
         t_end=2.0e-3,
         lower=low[:2] if planar else low,
         upper=high[:2] if planar else high,
+        **options,
     )
 
 
@@ -274,16 +275,45 @@ def test_integer_length_that_wraps_is_invalid(equations) -> None:
         assert not valid
         assert jnp.isnan(energy)
     # Signed bounds in order, too far apart for their type, give a negative one.
-    if equations == "reduced_mhd":  # The 2D grid refuses it.
-        with pytest.raises(ValueError, match="must exceed"):
-            run(jnp.int32(2_000_000_000))
-    else:
-        assert run(jnp.int32(2_000_000_000)).valid is False
-    assert not traced(jnp.int32(2_000_000_000))[1][0]
+    energy, (valid, _) = traced(jnp.int32(2_000_000_000))
+    assert not valid
+    assert jnp.isnan(energy)
     assert run(jnp.uint32(10)).valid is True
     energy, (valid, _) = traced(jnp.uint32(10))
     assert valid
     assert jnp.isfinite(energy)
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+@pytest.mark.parametrize("equations", ["reduced_mhd", "mhd3d", "compressible"])
+def test_known_bounds_too_far_apart_for_their_type_raise(equations, monkeypatch) -> None:
+    def run(low, high, viscosity=1.0e-3):
+        return _run_in_box(equations, (low, 0.0, 0.0), (high, 6.0, 6.0), viscosity=viscosity)
+
+    far = 2_000_000_000
+    zero, six = np.int32(0), np.int32(6)
+    good = (jnp.int32(-far), zero, zero), (jnp.int32(6 - far), six, six)
+    assert _run_in_box(equations, *good).valid is True
+    assert jax.jit(lambda viscosity: _run_in_box(equations, *good, viscosity=viscosity).valid)(0.1)
+
+    def solve(*args, **options):
+        raise AssertionError("the solver must not start")
+
+    for module in ("simulation", "simulation3d", "simulation_compressible"):
+        monkeypatch.setattr(f"mhx.{module}.run_chunks", solve)
+    bad = [
+        (jnp.int32(-far), jnp.int32(far), "not positive"),
+        (np.int32(-far), np.int32(far), "not positive"),
+        (-far, jnp.int32(far), "not positive"),  # The integer takes the type of the array.
+        (jnp.float32(-3.0e38), jnp.float32(3.0e38), "must be finite"),
+        (-1.0e308, 1.0e308, "must be finite"),
+        (jnp.uint32(6), jnp.uint32(2), "must exceed lower"),
+    ]
+    for low, high, message in bad:
+        with pytest.raises(ValueError, match=message):
+            run(low, high)
+        with pytest.raises(ValueError, match=message):
+            jax.jit(lambda viscosity, low=low, high=high: run(low, high, viscosity).valid)(1.0e-3)
 
 
 def _run_with_term(term, name):

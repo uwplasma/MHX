@@ -380,10 +380,15 @@ class Simulation:
             # Compare known bounds on the host before subtraction so closed-over
             # JAX arrays inside jax.jit stay concrete; traced bounds stay differentiable.
             if lo_val is not None and hi_val is not None:
-                if not np.all(np.isfinite(hi_val - lo_val)):
-                    raise ValueError("lower and upper must be finite")
                 if np.any(hi_val <= lo_val):
                     raise ValueError("upper must exceed lower in every direction")
+                # The solver's own subtraction, in its data type, where it can overflow or round.
+                with jax.ensure_compile_time_eval(), np.errstate(over="ignore", invalid="ignore"):
+                    length = np.asarray(high - low)
+                if not np.all(np.isfinite(length)):
+                    raise ValueError("upper - lower must be finite")
+                if np.any(length <= 0.0):
+                    raise ValueError("upper - lower is not positive in the data type of the bounds")
         require_nonnegative(self._dissipation_coefficients())
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
