@@ -179,3 +179,73 @@ def test_explicit_none_section_raises_while_absent_section_uses_default() -> Non
     assert RunConfig.from_mapping({}) == RunConfig()
     with pytest.raises(ValueError, match=r"\[mesh\] must be a table"):
         RunConfig.from_mapping({"mesh": None})
+
+
+@pytest.mark.parametrize("raw_mode", ["false", "true", "1.5"])
+def test_toml_scalar_mode_rejects_booleans_and_fractional_values(
+    tmp_path: Path, raw_mode: str
+) -> None:
+    from mhx.physics.equilibria import build_equilibrium
+
+    path = tmp_path / "cp_alfven.toml"
+    path.write_text(
+        "[mesh]\nshape = [8, 8, 8]\n"
+        '[physics]\nmodel = "mhd3d"\nequilibrium = "cp_alfven"\n'
+        f"[physics.equilibrium_parameters]\nmode = {raw_mode}\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium(cfg.physics.equilibrium, cfg.physics.equilibrium_parameters)
+
+
+@pytest.mark.parametrize(
+    ("raw_mode", "expected"),
+    [("2", 2), ("2.0", 2), ("9007199254740993", 9007199254740993)],
+)
+def test_toml_scalar_mode_preserves_exact_integers_and_accepts_integer_floats(
+    tmp_path: Path, raw_mode: str, expected: int
+) -> None:
+    from mhx.physics.equilibria import build_equilibrium
+
+    path = tmp_path / "cp_alfven.toml"
+    path.write_text(
+        "[mesh]\nshape = [8, 8, 8]\n"
+        '[physics]\nmodel = "mhd3d"\nequilibrium = "cp_alfven"\n'
+        f"[physics.equilibrium_parameters]\nmode = {raw_mode}\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    eq = build_equilibrium(cfg.physics.equilibrium, cfg.physics.equilibrium_parameters)
+    assert eq.mode == expected and type(eq.mode) is int
+
+
+@pytest.mark.parametrize(
+    ("toml_text", "field"),
+    [
+        ("[mesh]\nshape = [8.5, 8]\n", "mesh.shape"),
+        ("[mesh]\nshape = [true, 8]\n", "mesh.shape"),
+        ("[diagnostics]\nmode = [1, 0.9]\n", "diagnostics.mode"),
+        ("[diagnostics]\nmode = [1, false]\n", "diagnostics.mode"),
+    ],
+)
+def test_config_integer_tuples_reject_fractional_and_bool_entries(
+    tmp_path: Path, toml_text: str, field: str
+) -> None:
+    path = tmp_path / "bad_tuple.toml"
+    path.write_text(toml_text, encoding="utf-8")
+    with pytest.raises(ValueError, match=f"{field} must be an integer"):
+        load_config(path)
+
+
+def test_config_integer_tuples_accept_integer_valued_floats(tmp_path: Path) -> None:
+    path = tmp_path / "float_ints.toml"
+    path.write_text(
+        "[mesh]\nshape = [64.0, 32.0]\n[diagnostics]\nmode = [1.0, 2.0]\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    assert cfg.mesh.shape == (64, 32)
+    assert all(type(v) is int for v in cfg.mesh.shape)
+    assert cfg.diagnostics.mode == (1, 2)
+    assert all(type(v) is int for v in cfg.diagnostics.mode)

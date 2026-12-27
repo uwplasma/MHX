@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from dataclasses import fields, is_dataclass
+from numbers import Integral, Real
 from typing import Any
 
 import jax
@@ -57,6 +59,17 @@ def require_positive(message: str, *values: Any) -> None:
     """Raise ``ValueError(message)`` if a known value is not positive."""
     if any(is_known(value) and value <= 0.0 for value in values):
         raise ValueError(message)
+
+
+def require_int(value: Any, *, name: str) -> int:
+    """Return ``value`` as an ``int``, rejecting booleans, nonfinite and fractional values."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    if isinstance(value, Integral):
+        return int(value)
+    if isinstance(value, Real) and math.isfinite(float(value)) and float(value).is_integer():
+        return int(value)
+    raise ValueError(f"{name} must be an integer, got {value!r}")
 
 
 def require_nonnegative(values: Iterable[tuple[str, Any]]) -> None:
