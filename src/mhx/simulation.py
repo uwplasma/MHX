@@ -638,11 +638,12 @@ class Simulation:
         return named
 
     def _inputs_are_valid(self) -> bool | jax.Array:
-        """Whether the box is positive and every dissipation coefficient is usable.
+        """Whether the box and every dissipation coefficient are finite and in range.
 
         Known values were checked before; this finds bad traced ones.
         """
-        valid = jnp.all(jnp.asarray(self.upper) > jnp.asarray(self.lower))
+        lengths = jnp.asarray(self.upper) - jnp.asarray(self.lower)
+        valid = jnp.all(jnp.isfinite(lengths) & (lengths > 0.0))
         for _, value in self._dissipation_coefficients():
             valid = valid & jnp.all(jnp.isfinite(value) & (jnp.asarray(value) >= 0.0))
         return to_host(valid, bool)

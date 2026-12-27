@@ -185,6 +185,45 @@ def test_traced_run_is_invalid_where_a_normal_run_raises(name) -> None:
         assert jnp.isnan(gradient)
 
 
+@pytest.mark.parametrize("equations", ["reduced_mhd", "mhd3d", "compressible"])
+def test_bad_box_raises_or_makes_a_traced_run_invalid(equations) -> None:
+    planar = equations == "reduced_mhd"
+
+    def run(low, high):
+        return _orszag_tang(
+            equations=equations,
+            shape=(8, 8) if planar else (8, 8, 8),
+            equilibrium=OrszagTangEquilibrium() if planar else mhx.OrszagTang3DEquilibrium(),
+            lower=(0.0, low) if planar else (0.0, low, 0.0),
+            upper=(6.0, high) if planar else (6.0, high, 6.0),
+        )
+
+    def energy_and_flags(low, high):
+        return _energy_and_flags(lambda bound: run(low, bound))(high)
+
+    traced = jax.jit(jax.value_and_grad(energy_and_flags, argnums=1, has_aux=True))
+    inf, nan = float("inf"), float("nan")
+    bad = [(0.0, inf), (-inf, 6.0), (inf, inf), (0.0, nan), (nan, 6.0), (0.0, 0.0), (6.0, 0.0)]
+    for low, high in [*bad, (-1.0e308, 1.0e308)]:
+        with pytest.raises(ValueError, match="must be finite|must exceed lower"):
+            run(low, high)
+        (energy, (valid, _)), _ = traced(low, high)
+        assert not valid
+        assert jnp.isnan(energy)
+    # One bound is known and the other traced.
+    upper = jax.jit(lambda high: run(0.0, high).valid)
+    lower = jax.jit(lambda low: run(low, 6.0).valid)
+    assert [bool(upper(value)) for value in (6.0, 0.0, -1.0, inf, nan)] == [True] + [False] * 4
+    assert [bool(lower(value)) for value in (0.0, 6.0, 7.0, -inf, nan)] == [True] + [False] * 4
+    with pytest.raises(ValueError, match="must be finite"):
+        jax.jit(lambda high: run(nan, high).valid)(6.0)
+    assert run(0.0, 6.0).valid is True
+    (energy, (valid, _)), gradient = traced(0.0, 6.0)
+    assert valid
+    assert jnp.isfinite(energy)
+    assert jnp.isfinite(gradient)
+
+
 def _run_with_term(term, name):
     return lambda value: _orszag_tang(terms=(term(**{name: value}),))
 
