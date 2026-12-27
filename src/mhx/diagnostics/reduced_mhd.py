@@ -11,6 +11,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 from jaxtyping import Array
 
@@ -424,7 +425,9 @@ def default_diagnostics_registry() -> DiagnosticsRegistry:
 
 
 def _energy_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
-    energies = trajectory_energies(context.trajectory, lengths=context.lengths)
+    # Only the final energies are reported, so the other saved states are left out.
+    final = jax.tree.map(lambda leaf: leaf[-1:], context.trajectory)
+    energies = trajectory_energies(final, lengths=context.lengths)
     return {
         "initial_total_energy": float(total_energy(context.initial_state, lengths=context.lengths)),
         "final_total_energy": float(energies["total"][-1]),
