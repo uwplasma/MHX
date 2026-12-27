@@ -189,8 +189,9 @@ def test_traced_run_is_invalid_where_a_normal_run_raises(name) -> None:
 def test_bad_box_raises_or_makes_a_traced_run_invalid(equations) -> None:
     planar = equations == "reduced_mhd"
 
-    def run(low, high):
+    def run(low, high, **options):
         return _orszag_tang(
+            **options,
             equations=equations,
             shape=(8, 8) if planar else (8, 8, 8),
             equilibrium=OrszagTangEquilibrium() if planar else mhx.OrszagTang3DEquilibrium(),
@@ -217,6 +218,11 @@ def test_bad_box_raises_or_makes_a_traced_run_invalid(equations) -> None:
     assert [bool(lower(value)) for value in (0.0, 6.0, 7.0, -inf, nan)] == [True] + [False] * 4
     with pytest.raises(ValueError, match="must be finite"):
         jax.jit(lambda high: run(nan, high).valid)(6.0)
+    # Both bounds are known arrays, and the run is inside a transformation.
+    known = jnp.array(6.0), jnp.array(0.0)
+    with pytest.raises(ValueError, match="must exceed lower"):
+        jax.jit(lambda viscosity: run(*known, viscosity=viscosity).valid)(1.0e-3)
+    assert jax.jit(lambda viscosity: run(*known[::-1], viscosity=viscosity).valid)(1.0e-3)
     assert run(0.0, 6.0).valid is True
     (energy, (valid, _)), gradient = traced(0.0, 6.0)
     assert valid
