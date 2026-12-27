@@ -644,8 +644,12 @@ class Simulation:
 
         Known values were checked before; this finds bad traced ones.
         """
-        lengths = jnp.asarray(self.upper) - jnp.asarray(self.lower)
-        valid = jnp.all(jnp.isfinite(lengths) & (lengths > 0.0))
+        valid = True
+        # Each axis by itself, with the length that the solver uses: an array of all bounds
+        # would round them to one type. An unsigned length wraps, so the bounds count too.
+        for low, high in zip(self.lower, self.upper, strict=True):
+            length = high - low
+            valid = valid & jnp.all((high > low) & jnp.isfinite(length) & (length > 0.0))
         for _, value in self._dissipation_coefficients():
             valid = valid & jnp.all(jnp.isfinite(value) & (jnp.asarray(value) >= 0.0))
         return to_host(valid, bool)
