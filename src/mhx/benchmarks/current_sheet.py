@@ -779,7 +779,10 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         fine_eigenvectors[:, np.abs(fine_eigenvalues - fine_eigenvalue) < 1.0e-6],
         shape,
     )
-    relative_grid_error = abs(selected_eigenvalue.real / fine_growth_rate - 1.0)
+    # The ratio has no meaning when the fine grid is stable.
+    relative_grid_error = (
+        abs(selected_eigenvalue.real / fine_growth_rate - 1.0) if fine_growth_rate > 0.0 else None
+    )
     perturbation = unflatten_reduced_mhd_state(jnp.asarray(selected_eigenvector), shape)
     perturbed_initial = ReducedMHDState(
         psi=base.psi + perturbation_amplitude * perturbation.psi,
@@ -844,7 +847,9 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "selected_dense_eigenpair_residual_small": (
             selected_residual_norm <= max_selected_residual_norm
         ),
-        "linear_growth_rate_is_grid_converged": relative_grid_error <= max_relative_grid_error,
+        "linear_growth_rate_is_grid_converged": (
+            relative_grid_error is not None and relative_grid_error <= max_relative_grid_error
+        ),
         "fine_grid_mode_is_the_selected_mode": (
             fine_mode_overlap >= 0.9
             and abs(fine_eigenvalue.imag) <= max_selected_eigenvalue_imag
@@ -880,7 +885,7 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "fitted_growth_rate": fitted_growth_rate,
         "relative_growth_error": float(relative_growth_error),
         "fine_grid_growth_rate": fine_growth_rate,
-        "relative_grid_error": float(relative_grid_error),
+        "relative_grid_error": relative_grid_error,
         "fine_mode_overlap": fine_mode_overlap,
         "growth_factor": growth_factor,
         "initial_perturbation_norm": float(perturbation_norm[0]),
