@@ -8,13 +8,13 @@ Taylor--Green fields follow the published formulas cited in each class docstring
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
-from numbers import Integral, Real
 from typing import ClassVar
 
 import jax.numpy as jnp
 from jaxtyping import Array
+
+from mhx._checks import require_int
 
 
 def _grid(shape: tuple[int, int, int]) -> tuple[Array, Array, Array]:
@@ -23,16 +23,6 @@ def _grid(shape: tuple[int, int, int]) -> tuple[Array, Array, Array]:
         for points in shape
     ]
     return tuple(jnp.meshgrid(*axes, indexing="ij"))
-
-
-def _require_int(value: object, *, name: str) -> int:
-    if isinstance(value, bool):
-        raise ValueError(f"{name} must be an integer, got {value!r}")
-    if isinstance(value, Integral):
-        return int(value)
-    if isinstance(value, Real) and math.isfinite(float(value)) and float(value).is_integer():
-        return int(value)
-    raise ValueError(f"{name} must be an integer, got {value!r}")
 
 
 @dataclass(frozen=True)
@@ -53,7 +43,7 @@ class SingleModeEquilibrium:
         if len(self.mode) != 3:
             raise ValueError(f"mode must have 3 entries, got {len(self.mode)}")
         for entry in self.mode:
-            _require_int(entry, name="mode")
+            require_int(entry, name="mode")
         if self.mode[1] != 0:
             raise ValueError("mode_y must be 0: a y-directed field that varies in y has divergence")
 
@@ -83,7 +73,7 @@ class CircularlyPolarizedAlfvenEquilibrium:
     name: ClassVar[str] = "cp_alfven"
 
     def __post_init__(self) -> None:
-        _require_int(self.mode, name="mode")
+        require_int(self.mode, name="mode")
 
     def initial_fields(self, shape: tuple[int, int, int]) -> tuple[Array, Array]:
         x, y, z = _grid(shape)
