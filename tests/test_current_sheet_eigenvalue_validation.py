@@ -16,6 +16,7 @@ from mhx.benchmarks import (
     PERIODIC_DOUBLE_HARRIS_PROMOTION_SCHEMA,
     PERIODIC_DOUBLE_HARRIS_SEEDED_LONG_RUN_SCHEMA,
     assess_periodic_double_harris_promotion,
+    current_sheet,
     double_harris_seeded_long_run_presets,
     run_periodic_current_sheet_eigenvalue_validation,
     run_periodic_current_sheet_nonlinear_bridge_validation,
@@ -139,6 +140,23 @@ def test_periodic_double_harris_nonlinear_growth_rejects_a_coarse_grid() -> None
     failed = [name for name, ok in result.validation["checks"].items() if not ok]
     assert failed == ["linear_growth_rate_is_grid_converged"]
     assert result.validation["passed"] is False
+
+
+def test_periodic_double_harris_nonlinear_growth_rejects_a_stable_fine_grid(monkeypatch) -> None:
+    """A fine rate of exactly zero fails the gate, does not raise and gives valid JSON."""
+    dense_matrix = current_sheet._dense_matrix
+
+    def stable_on_the_fine_grid(operator):
+        matrix = dense_matrix(operator)
+        return matrix if len(matrix) == 2 * 8 * 6 else np.zeros_like(matrix)
+
+    monkeypatch.setattr(current_sheet, "_dense_matrix", stable_on_the_fine_grid)
+    result = run_periodic_double_harris_nonlinear_growth_validation(shape=(8, 6))
+    assert result.validation["checks"]["linear_growth_rate_is_grid_converged"] is False
+    assert result.validation["passed"] is False
+    assert result.diagnostics["relative_grid_error"] is None
+    json.dumps(result.diagnostics, allow_nan=False)
+    json.dumps(result.validation, allow_nan=False)
 
 
 def test_fine_mode_overlap_separates_modes() -> None:
@@ -453,7 +471,7 @@ def test_periodic_double_harris_parameter_sweep_gate() -> None:
 def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() -> None:
     mode_result = run_periodic_double_harris_parameter_sweep_validation(
         sweep_axis="mode",
-        modes=((2, 1), (2, 2), (4, 1)),
+        modes=((2, 1), (4, 1), (6, 1)),
         t_end=6.0,
         fit_window=(0.0, 3.0),
         max_relative_growth_rate_spread=20.0,
@@ -461,7 +479,7 @@ def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() 
     )
     assert mode_result.validation["passed"] is True
     assert mode_result.sweep_axis == "mode"
-    assert set(mode_result.mode_x.tolist()) == {2, 4}
+    assert set(mode_result.mode_x.tolist()) == {2, 4, 6}
 
     resistive_result = run_periodic_double_harris_parameter_sweep_validation(
         sweep_axis="resistivity",
@@ -473,6 +491,22 @@ def test_periodic_double_harris_parameter_sweep_mode_and_resistivity_branches() 
     assert resistive_result.validation["passed"] is True
     assert resistive_result.sweep_axis == "resistivity"
     assert np.allclose(resistive_result.resistivity, resistive_result.viscosity)
+
+
+@pytest.mark.slow
+def test_periodic_double_harris_parameter_sweep_rejects_non_amplifying_mode_2_2() -> None:
+    result = run_periodic_double_harris_parameter_sweep_validation(
+        sweep_axis="mode",
+        modes=((2, 1), (2, 2)),
+        t_end=6.0,
+        fit_window=(0.0, 3.0),
+        max_relative_growth_rate_spread=20.0,
+        max_relative_max_growth_spread=40.0,
+    )
+    assert result.validation["passed"] is False
+    assert result.validation["checks"]["reconnected_flux_amplifies_all"] is False
+    assert result.passed.tolist() == [True, False]
+    assert result.reconnected_flux_amplification[1] == pytest.approx(1.0, abs=1.0e-3)
 
 
 def test_periodic_double_harris_parameter_sweep_rejects_invalid_inputs() -> None:

@@ -15,6 +15,7 @@ from typing import TypeVar
 import jax
 import jax.numpy as jnp
 
+from mhx._checks import require_positive
 from mhx.state.mhd3d import MHD3DState, MHD3DTrajectory
 from mhx.time_integrators.fixed_step import checkpointed_steps
 
@@ -132,8 +133,7 @@ def evolve_if_rk3(
     """
     if steps < 1:
         raise ValueError("steps must be >= 1")
-    if dt <= 0.0:
-        raise ValueError("dt must be positive")
+    require_positive("dt must be positive", dt)
     if save_every < 1:
         raise ValueError("save_every must be at least 1")
 

@@ -70,9 +70,8 @@ def test_projector_is_idempotent_and_kills_gradients() -> None:
     once = mhd3d.project(field_hat, k)
     twice = mhd3d.project(once, k)
     assert float(jnp.max(jnp.abs(twice - once))) < 1.0e-12
-    assert float(mhd3d.divergence_linf(once, k)) < 1.0e-10 * float(
-        jnp.max(jnp.abs(once))
-    )
+    scale = float(jnp.max(jnp.abs(once))) / np.prod(shape)
+    assert float(mhd3d.divergence_linf(once, k, shape=shape)) < 1.0e-10 * scale
 
     # A pure gradient field projects to zero.
     scalar_hat = mhd3d.to_spectral(jax.random.normal(key, (1, *shape)))[0]
@@ -81,6 +80,17 @@ def test_projector_is_idempotent_and_kills_gradients() -> None:
     assert float(jnp.max(jnp.abs(projected))) < 1.0e-10 * float(
         jnp.max(jnp.abs(gradient_hat))
     )
+
+
+@pytest.mark.parametrize("points", [8, 16])
+def test_divergence_value_does_not_depend_on_the_grid(points: int) -> None:
+    """The field (sin x, 0, 0) has divergence cos x, with Fourier amplitude 1/2."""
+    shape = (points, points, points)
+    x = 2.0 * jnp.pi * jnp.arange(points) / points
+    field = jnp.zeros((3, *shape)).at[0].set(jnp.sin(x)[:, None, None])
+    k = mhd3d.wavevectors(shape, LENGTHS)
+    value = float(mhd3d.divergence_linf(mhd3d.to_spectral(field), k, shape=shape))
+    assert value == pytest.approx(0.5, rel=1.0e-12)
 
 
 def test_divergence_stays_at_round_off_through_nonlinear_steps() -> None:
@@ -93,10 +103,10 @@ def test_divergence_stays_at_round_off_through_nonlinear_steps() -> None:
     for _ in range(10):
         state = if_rk3_step(state, nonlinear, decay, 1.0e-2)
 
-    scale_v = float(jnp.max(jnp.abs(state.v_hat)))
-    scale_b = float(jnp.max(jnp.abs(state.b_hat)))
-    assert float(mhd3d.divergence_linf(state.v_hat, k)) < 1.0e-10 * scale_v
-    assert float(mhd3d.divergence_linf(state.b_hat, k)) < 1.0e-10 * scale_b
+    scale_v = float(jnp.max(jnp.abs(state.v_hat))) / np.prod(shape)
+    scale_b = float(jnp.max(jnp.abs(state.b_hat))) / np.prod(shape)
+    assert float(mhd3d.divergence_linf(state.v_hat, k, shape=shape)) < 1.0e-10 * scale_v
+    assert float(mhd3d.divergence_linf(state.b_hat, k, shape=shape)) < 1.0e-10 * scale_b
 
 
 def _mode_history(trajectory, mode):

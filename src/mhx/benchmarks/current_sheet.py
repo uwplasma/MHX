@@ -779,7 +779,10 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         fine_eigenvectors[:, np.abs(fine_eigenvalues - fine_eigenvalue) < 1.0e-6],
         shape,
     )
-    relative_grid_error = abs(selected_eigenvalue.real / fine_growth_rate - 1.0)
+    # The ratio has no meaning when the fine grid is stable.
+    relative_grid_error = (
+        abs(selected_eigenvalue.real / fine_growth_rate - 1.0) if fine_growth_rate > 0.0 else None
+    )
     perturbation = unflatten_reduced_mhd_state(jnp.asarray(selected_eigenvector), shape)
     perturbed_initial = ReducedMHDState(
         psi=base.psi + perturbation_amplitude * perturbation.psi,
@@ -844,7 +847,9 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "selected_dense_eigenpair_residual_small": (
             selected_residual_norm <= max_selected_residual_norm
         ),
-        "linear_growth_rate_is_grid_converged": relative_grid_error <= max_relative_grid_error,
+        "linear_growth_rate_is_grid_converged": (
+            relative_grid_error is not None and relative_grid_error <= max_relative_grid_error
+        ),
         "fine_grid_mode_is_the_selected_mode": (
             fine_mode_overlap >= 0.9
             and abs(fine_eigenvalue.imag) <= max_selected_eigenvalue_imag
@@ -880,7 +885,7 @@ def run_periodic_double_harris_nonlinear_growth_validation(
         "fitted_growth_rate": fitted_growth_rate,
         "relative_growth_error": float(relative_growth_error),
         "fine_grid_growth_rate": fine_growth_rate,
-        "relative_grid_error": float(relative_grid_error),
+        "relative_grid_error": relative_grid_error,
         "fine_mode_overlap": fine_mode_overlap,
         "growth_factor": growth_factor,
         "initial_perturbation_norm": float(perturbation_norm[0]),
@@ -1126,11 +1131,11 @@ def run_periodic_double_harris_seeded_long_run_validation(
         "max_growth_factor": max_growth_factor,
         "magnetic_shear_proxy": magnetic_shear,
         "reconnected_flux_proxy": (
-            "2 max|FFT(delta psi)_(m,n)| over low nonzero modes, where "
-            "delta psi is seeded minus base flux"
+            "sum over (+-m, +-n) of |FFT(delta psi)| at the dominant low nonzero mode, "
+            "where delta psi is seeded minus base flux"
         ),
         "seed_mode_reconnected_flux_proxy": (
-            "2|FFT(delta psi)_(m,n)| at the configured perturbation mode"
+            "sum over (+-m, +-n) of |FFT(delta psi)| at the configured perturbation mode"
         ),
         "rutherford_island_width_proxy": (
             "W=4 sqrt(|psi_1|/|B_y'|) with |B_y'| approximated by |A|/a "
@@ -1496,7 +1501,7 @@ def run_periodic_double_harris_parameter_sweep_validation(
     *,
     shape: tuple[int, int] = (32, 32),
     sweep_axis: str = "width",
-    modes: tuple[tuple[int, int], ...] = ((2, 1), (2, 2), (4, 1)),
+    modes: tuple[tuple[int, int], ...] = ((2, 1), (4, 1), (6, 1)),
     widths: tuple[float, ...] = (0.35, 0.4, 0.45),
     resistivities: tuple[float, ...] = (4.0e-3, 5.0e-3, 6.0e-3),
     viscosity_values: tuple[float, ...] | None = None,
@@ -2827,10 +2832,9 @@ def _dominant_low_mode_flux_amplitude(psi: np.ndarray) -> tuple[float, tuple[int
     low_coefficients = np.where(low_mode_mask, coefficients, 0.0)
     flat_index = int(np.argmax(low_coefficients))
     index = np.unravel_index(flat_index, values.shape)
-    return (
-        float(2.0 * low_coefficients[index]),
-        (int(mode_x[index[0]]), int(mode_y[index[1]])),
-    )
+    mode = (int(mode_x[index[0]]), int(mode_y[index[1]]))
+    state = ReducedMHDState(psi=values, omega=values)
+    return float(reconnected_flux_amplitude(state, mode=mode)), mode
 
 
 def _history_amplification(values: np.ndarray | None) -> float:
@@ -3046,7 +3050,7 @@ def _write_double_harris_parameter_sweep_figure(
     )
     axes[0, 1].set_title("response amplification")
     axes[0, 1].set_yscale("log")
-    axes[0, 1].legend(fontsize="small", loc="center right", bbox_to_anchor=(1.0, 0.28))
+    axes[0, 1].legend(fontsize="small", loc="best")
     axes[0, 1].grid(True, alpha=0.3)
 
     axes[1, 0].plot(

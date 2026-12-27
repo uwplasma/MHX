@@ -17,9 +17,15 @@ Synthetic-data inverse problem (diffusion-coefficient field inversion):
   spanning the box (covering the whole H); ``"center"`` uses a tight cluster
   around the structure.
 * The inverse problem: starting from uniform resistivity (anomalous region
-  wiped), reverse-mode AD propagates error gradients back through the full RK4
-  trajectory and Adam (optax) optimizes the H parameters so the solver
-  reproduces the observed time series.
+  wiped), SOLVAX's damped Gauss-Newton solver fits the H parameters so that the
+  simulated time series match the observed ones to within the noise. The
+  Jacobian comes from forward-mode AD through the full RK4 trajectory. It also
+  gives the error bar that the noise leaves on each recovered parameter.
+* A single start can stop at a wrong solution, even when the solver reports
+  convergence. The misfit shows it: it is about 1 per reading at the noise
+  level and much larger at a wrong solution. The script therefore fits from
+  several starts on a coarse grid, refines the best one on the full grid and
+  warns if the final misfit is not near 1.
 
 Writes to OUTDIR: ``loss_history.png``, ``probe_fits.png``, ``eta_fields.png``
 (recovered H against the truth), ``evolution.gif`` (target vs uniform vs
@@ -30,15 +36,16 @@ with the same solver (self-consistency test). Set TARGET_NPZ to a file with
 ``times`` and ``probes`` arrays (probes has 3 channels: psi, j, eta*j) to use a
 reference from disk instead.
 
-Runtime: the defaults (64 x 64, 1600 RK4 steps per forward run, 120 Adam steps)
-take several minutes on a CPU. For a quick check use NX = 32, T_END = 2,
-OPT_STEPS = 20; to scale up raise NX, N_OBS and OPT_STEPS. Requires ``optax``.
+Runtime: the defaults (64 x 64, 1600 RK4 steps per forward run) take about 10 minutes
+on 4 CPU cores and 1.2 GB of memory.
+For a quick check use NX = 24.
 Run from the repository root:
 
     python examples/current_sheet/effective_resistivity_matching.py
 """
 
 import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -47,7 +54,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
 import numpy as np
-import optax
+from solvax import LeastSquaresConfig, LeastSquaresSolution, gauss_newton_least_squares
 
 from mhx.config import MeshConfig
 from mhx.equations.reduced_mhd import current_density, poisson_bracket, stream_function
@@ -77,12 +84,20 @@ H_SW = 0.16  # truth H bar width
 H_SH = 0.70  # truth H bar half-length
 H_SL = 0.65  # truth H crossbar half-length
 H_ST = 0.16  # truth H crossbar thickness
-NOISE = 1.0e-3  # relative observation noise (0 disables)
+NOISE = 1.0e-3  # relative observation noise (0: none, readings then weighted as for 1e-3)
 SEED = 0  # RNG seed for the observation noise
 W_PROBE = 1.0  # weight of the probe-data term
 REG = 1.0e-3  # width prior weight
-OPT_STEPS = 120  # Adam iterations
-LR = 1.0e-2  # Adam learning rate
+OPT_STEPS = 30  # Gauss-Newton step limit on the full grid
+DAMPING = 1.0e3  # initial Levenberg damping of the coarse fits
+COARSE_NX = 24  # grid points per axis for the coarse fits
+COARSE_DT = 2.0e-2  # time step of the coarse fits
+COARSE_STEPS = 12  # Gauss-Newton step limit of each coarse fit
+STARTS = (  # A, dx, dy, d, sw, sh, sL, st of each coarse fit
+    (1.0e-4, 0.0, 0.0, 0.6, 0.3, 0.3, 0.3, 0.3),
+    (1.0e-2, 0.0, 0.0, 0.8, 0.2, 0.5, 0.5, 0.2),
+    (2.0e-3, 0.0, 0.0, 0.4, 0.2, 0.5, 0.3, 0.2),
+)
 TARGET_NPZ = None  # optional NPZ with times/probes reference data instead of synthetic truth
 
 # Enable double precision for the inverse-problem accuracy.
@@ -137,7 +152,6 @@ def field_eta_rhs(
     return ReducedMHDState(psi=dpsi, omega=domega)
 
 
-@partial(jax.checkpoint, static_argnums=(3, 4, 5))
 def advance_block(
     state: ReducedMHDState,
     eta_field: jnp.ndarray,
@@ -165,7 +179,7 @@ def advance_block(
     return final
 
 
-def record_states(
+def simulate_fields(
     eta_field: jnp.ndarray,
     viscosity: float,
     lengths: tuple[float, float],
@@ -174,14 +188,16 @@ def record_states(
     num_obs: int,
     psi0: jnp.ndarray,
     omega0: jnp.ndarray,
-) -> list[ReducedMHDState]:
-    """Advance the solver and return states at every observation time (incl. t=0)."""
-    state = ReducedMHDState(psi=psi0, omega=omega0)
-    recorded = [state]
-    for _ in range(num_obs):
+) -> jnp.ndarray:
+    """Advance the solver and return ``psi`` at every observation time (incl. t=0)."""
+
+    def advance(state: ReducedMHDState, _: object) -> tuple[ReducedMHDState, jnp.ndarray]:
         state = advance_block(state, eta_field, viscosity, lengths, dt, steps_per_obs)
-        recorded.append(state)
-    return recorded
+        return state, state.psi
+
+    initial = ReducedMHDState(psi=psi0, omega=omega0)
+    _, psi_stack = jax.lax.scan(advance, initial, None, length=num_obs)
+    return jnp.concatenate([psi0[None], psi_stack])
 
 
 def simulate_observables(
@@ -196,33 +212,15 @@ def simulate_observables(
     omega0: jnp.ndarray,
 ) -> jnp.ndarray:
     """Return probe readings ``(num_obs + 1, K, 3)`` with channels [psi, j, eta*j]."""
-    recorded = record_states(
+    psi_stack = simulate_fields(
         eta_field, viscosity, lengths, dt, steps_per_obs, num_obs, psi0, omega0
     )
-    psi_stack = jnp.stack([s.psi for s in recorded])
-    j_stack = jnp.stack([current_density(s.psi, lengths=lengths) for s in recorded])
+    j_stack = jax.vmap(partial(current_density, lengths=lengths))(psi_stack)
     psi_probes = jax.vmap(lambda f: bilinear_sample(f, probe_xy, lengths))(psi_stack)
     j_probes = jax.vmap(lambda f: bilinear_sample(f, probe_xy, lengths))(j_stack)
     eta_probes = bilinear_sample(eta_field, probe_xy, lengths)
     eta_j_probes = eta_probes[None, :] * j_probes
     return jnp.stack([psi_probes, j_probes, eta_j_probes], axis=-1)
-
-
-def simulate_fields(
-    eta_field: jnp.ndarray,
-    viscosity: float,
-    lengths: tuple[float, float],
-    dt: float,
-    steps_per_obs: int,
-    num_obs: int,
-    psi0: jnp.ndarray,
-    omega0: jnp.ndarray,
-) -> jnp.ndarray:
-    """Return the ``psi`` stack at observation times (for post-processing)."""
-    recorded = record_states(
-        eta_field, viscosity, lengths, dt, steps_per_obs, num_obs, psi0, omega0
-    )
-    return jnp.stack([s.psi for s in recorded])
 
 
 # ---------------------------------------------------------------------------
@@ -322,8 +320,18 @@ def make_full_probe_grid(grid: CartesianGrid, n: int = 10) -> jnp.ndarray:
     )
 
 
-def loss_fn(
-    theta: jnp.ndarray,
+def theta_from_fit(x: jnp.ndarray) -> jnp.ndarray:
+    """Map fit variables (A / ETA0, offsets, log lengths) to the H parameters."""
+    return jnp.concatenate([ETA0 * x[:1], x[1:3], jnp.exp(x[3:])])
+
+
+def fit_from_theta(theta: jnp.ndarray) -> jnp.ndarray:
+    """Invert :func:`theta_from_fit`."""
+    return jnp.concatenate([theta[:1] / ETA0, theta[1:3], jnp.log(theta[3:])])
+
+
+def residual_fn(
+    x: jnp.ndarray,
     mesh: tuple[jnp.ndarray, jnp.ndarray],
     lengths: tuple[float, float],
     det_center: tuple[float, float],
@@ -341,16 +349,17 @@ def loss_fn(
     w_probe: float,
     reg_lambda: float,
 ) -> jnp.ndarray:
-    """Weighted mismatch of the sparse probe time series plus a width prior."""
+    """Return residuals whose sum of squares is the mean probe misfit plus a width prior."""
+    theta = theta_from_fit(x)
     eta_field = build_eta_field(theta, mesh, lengths, det_center, eta0, sigma_min)
     probes_sim = simulate_observables(
         eta_field, viscosity, lengths, dt, steps_per_obs, num_obs, probe_xy, psi0, omega0
     )
     diff = (probes_sim - probes_obs) / probes_sigma[None, None, :]
-    data_term = jnp.mean(diff**2)
     widths = jnp.stack([jnp.clip(theta[i], min=sigma_min) for i in (4, 5, 6, 7)])
-    reg = reg_lambda * jnp.sum((widths - 0.3) ** 2 / 0.09)
-    return w_probe * data_term + reg
+    data = jnp.sqrt(w_probe / diff.size) * diff.ravel()
+    prior = jnp.sqrt(reg_lambda) * (widths - 0.3) / 0.3
+    return jnp.concatenate([data, prior])
 
 
 # ---------------------------------------------------------------------------
@@ -361,10 +370,16 @@ def loss_fn(
 def add_noise(
     probes_clean: jnp.ndarray, noise_rel: float, seed: int
 ) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
-    """Add per-channel Gaussian noise and return ``(obs, clean, probes_sigma)``."""
-    if noise_rel <= 0.0:
-        return probes_clean, probes_clean, jnp.ones((3,), dtype=jnp.float64)
-    probes_sigma = jnp.maximum(jnp.std(probes_clean, axis=(0, 1)), 1.0e-12)
+    """Add Gaussian noise and return ``(obs, clean, probes_sigma)``.
+
+    ``probes_sigma`` is the standard deviation of the added noise, ``noise_rel``
+    times the standard deviation of each channel. Without noise it is 1e-3 times
+    that, so that the readings still outweigh the width prior; the misfit and
+    the error bars then say nothing about noise.
+    """
+    probes_sigma = (noise_rel or 1.0e-3) * jnp.maximum(jnp.std(probes_clean, axis=(0, 1)), 1.0e-12)
+    if noise_rel == 0.0:
+        return probes_clean, probes_clean, probes_sigma
     key = jax.random.PRNGKey(seed)
     noise = probes_sigma[None, None, :] * jax.random.normal(key, probes_clean.shape)
     return probes_clean + noise, probes_clean, probes_sigma
@@ -375,11 +390,6 @@ def truth_theta(
 ) -> jnp.ndarray:
     """Return the truth H parameter vector, centered on the structure."""
     return jnp.asarray([a, 0.0, 0.0, d, sw, sh, sL, st], dtype=jnp.float64)
-
-
-def initial_theta() -> jnp.ndarray:
-    """Wiped start: nearly zero amplitude, centered, generic geometry."""
-    return jnp.asarray([1.0e-4, 0.0, 0.0, 0.6, 0.3, 0.3, 0.3, 0.3], dtype=jnp.float64)
 
 
 def decode_params(theta: jnp.ndarray, det_center: tuple[float, float],
@@ -502,14 +512,13 @@ sim_jit = jax.jit(
 
 # 1. Reference observables (synthetic "kinetic-like" data).
 theta_true = truth_theta(H_A, H_D, H_SW, H_SH, H_SL, H_ST)
-theta_uniform = initial_theta().at[0].set(0.0)
-theta0 = initial_theta()
+theta_uniform = theta_true.at[0].set(0.0)
 
 t0 = time.perf_counter()
 if TARGET_NPZ is not None:
     reference = np.load(TARGET_NPZ)
     probes_obs = jnp.asarray(reference["probes"], dtype=jnp.float64)
-    probes_sigma = jnp.maximum(jnp.std(probes_obs, axis=(0, 1)), 1.0e-12)
+    probes_sigma = (NOISE or 1.0e-3) * jnp.maximum(jnp.std(probes_obs, axis=(0, 1)), 1.0e-12)
     print(f"loaded reference from {TARGET_NPZ}")
 else:
     eta_true_field = build_eta_field(theta_true, mesh, lengths, det_center, ETA0, sigma_min)
@@ -519,53 +528,101 @@ else:
           f"probes shape {tuple(probes_obs.shape)}, "
           f"per-channel sigma = {np.asarray(probes_sigma)}", flush=True)
 
-# 2. Differentiable loss and its exact gradient (reverse-mode AD through every
-#    RK4 step of the whole observation window).
-loss_val_grad = jax.jit(
-    jax.value_and_grad(
+# 2. Damped Gauss-Newton fits; every step differentiates through all RK4 steps.
+
+
+def make_fit(
+    nx: int, ny: int, dt: float, max_steps: int, damping: float
+) -> tuple[Callable, Callable]:
+    """Return the residual on an ``nx x ny`` grid and a jitted fit from a start ``x``."""
+    fit_grid = CartesianGrid.from_mesh_config(
+        MeshConfig(shape=(nx, ny), lower=(0.0, 0.0), upper=(LX, LY))
+    )
+    start = gaussian_blob_state(fit_grid, BLOB_AMP, BLOB_SIGMA, det_center)
+    shortest = 0.5 * min(fit_grid.spacing)
+    residual = partial(
+        residual_fn,
+        mesh=fit_grid.mesh(),
+        lengths=lengths,
+        det_center=det_center,
+        eta0=ETA0,
+        sigma_min=shortest,
+        viscosity=NU,
+        dt=dt,
+        steps_per_obs=max(1, int(round(T_END / N_OBS / dt))),
+        num_obs=num_obs,
+        probe_xy=probe_xy,
+        psi0=start.psi,
+        omega0=start.omega,
+        probes_obs=probes_obs,
+        probes_sigma=probes_sigma,
+        w_probe=W_PROBE,
+        reg_lambda=REG,
+    )
+
+    @jax.custom_jvp
+    def fit_residual(x: jnp.ndarray) -> jnp.ndarray:
+        return residual(x)
+
+    @fit_residual.defjvp
+    def fit_residual_jvp(primals: tuple, tangents: tuple) -> tuple[jnp.ndarray, jnp.ndarray]:
+        # A dense Jacobian from eight forward tangents, reused by every inner solve.
+        return residual(primals[0]), jax.jacfwd(residual)(primals[0]) @ tangents[0]
+
+    def lengths_in_box(x: jnp.ndarray) -> jnp.ndarray:
+        bars = jnp.exp(x[3:])
+        return jnp.all((bars >= shortest) & (bars <= 0.5 * min(lengths)))
+
+    config = LeastSquaresConfig(
+        atol=1.0e-3,
+        max_steps=max_steps,
+        initial_damping=damping,
+        linear_rtol=1.0e-10,
+        linear_max_steps=50,
+    )
+    return residual, jax.jit(
         partial(
-            loss_fn,
-            mesh=mesh,
-            lengths=lengths,
-            det_center=det_center,
-            eta0=ETA0,
-            sigma_min=sigma_min,
-            viscosity=NU,
-            dt=DT,
-            steps_per_obs=steps_per_obs,
-            num_obs=num_obs,
-            probe_xy=probe_xy,
-            psi0=psi0,
-            omega0=omega0,
-            probes_obs=probes_obs,
-            probes_sigma=probes_sigma,
-            w_probe=W_PROBE,
-            reg_lambda=REG,
+            gauss_newton_least_squares, fit_residual, config=config, admissible=lengths_in_box
         )
     )
+
+
+def loss_curve(fit: LeastSquaresSolution) -> np.ndarray:
+    """Return the loss at the start and after every step."""
+    return 2.0 * np.asarray(fit.history.cost)[: int(fit.steps) + 1]
+
+
+# A single start can stop at a wrong solution, so several starts on a coarse
+# grid come first. The one with the smallest misfit is refined on the full grid.
+t0 = time.perf_counter()
+_, coarse_solve = make_fit(
+    min(COARSE_NX, NX), min(COARSE_NX, ny), max(COARSE_DT, DT), COARSE_STEPS, DAMPING
 )
+coarse_fits = []
+for start in STARTS:
+    fit = coarse_solve(fit_from_theta(jnp.asarray(start, dtype=jnp.float64)))
+    coarse_fits.append(fit)
+    print(f"coarse start {len(coarse_fits)}: loss {2.0 * float(fit.cost):.4e} "
+          f"after {int(fit.steps)} steps | {time.perf_counter() - t0:.1f} s", flush=True)
+best = min(coarse_fits, key=lambda fit: float(fit.cost))
 
-t0 = time.perf_counter()
-initial_loss, _ = jax.block_until_ready(loss_val_grad(theta0))
-print(f"loss with wiped anomalous region (uniform eta): {float(initial_loss):.6e} "
-      f"(compile + first gradient {time.perf_counter() - t0:.1f} s)", flush=True)
+residual, solve = make_fit(NX, ny, DT, OPT_STEPS, 1.0)
+fit = solve(best.x)
+theta = theta_from_fit(fit.x)
+loss_history = loss_curve(fit)
+misfit = float(jnp.sum(residual(fit.x)[:-4] ** 2)) / W_PROBE
+print(f"full grid: misfit {misfit:.4f} per reading after {int(fit.steps)} steps, "
+      f"converged: {bool(fit.converged)} | {time.perf_counter() - t0:.1f} s", flush=True)
+if NOISE > 0.0 and not 0.8 < misfit < 1.2:
+    print("WARNING: the misfit is not near 1, the noise level. The fit stopped at a wrong "
+          "solution or the model does not describe the data; try other STARTS.")
 
-# 3. Adam optimization of the H parameters.
-optimizer = optax.adam(learning_rate=LR)
-opt_state = optimizer.init(theta0)
-theta = theta0
-loss_history = []
-t0 = time.perf_counter()
-for step in range(1, OPT_STEPS + 1):
-    loss, grads = loss_val_grad(theta)
-    updates, opt_state = optimizer.update(grads, opt_state)
-    theta = optax.apply_updates(theta, updates)
-    loss_history.append(float(loss))
-    if step == 1 or step % 10 == 0 or step == OPT_STEPS:
-        p = decode_params(theta, det_center, lengths)
-        print(f"step {step:03d} | loss {loss:.6e} | A={p['A']:.2e} d={p['d']:.3f} "
-              f"sw={p['sw']:.3f} sh={p['sh']:.3f} sL={p['sL']:.3f} st={p['st']:.3f} "
-              f"| {time.perf_counter() - t0:.1f} s", flush=True)
+# 3. Error bars: the residual is scaled by 1 / sqrt(number of readings).
+jacobian = jax.jit(jax.jacfwd(residual))(fit.x)
+covariance = jnp.linalg.inv(probes_obs.size * jacobian.T @ jacobian)
+theta_error = jnp.sqrt(jnp.diag(covariance)) * jnp.concatenate(
+    [jnp.asarray([ETA0, 1.0, 1.0]), theta[3:]]
+)
 
 # 4. Verification: recovered H vs truth and probe fit.
 eta_true_field = build_eta_field(theta_true, mesh, lengths, det_center, ETA0, sigma_min)
@@ -584,17 +641,22 @@ p_true = decode_params(theta_true, det_center, lengths)
 p_opt = decode_params(theta, det_center, lengths)
 print("\n--- verification ---")
 print(f"H correlation (eta - eta0): {correlation:.4f}, relative L2 error: {bump_rel_l2:.3e}")
-for key, value in p_true.items():
-    print(f"  {key:>4s}: true={value:+.4e}  recovered={p_opt[key]:+.4e}")
+for (key, value), error in zip(p_true.items(), theta_error, strict=True):
+    print(f"  {key:>4s}: true={value:+.4e}  recovered={p_opt[key]:+.4e} +/- {float(error):.1e}")
 for name, probes in (("target", probes_obs), ("uniform", probes_uniform),
                      ("optimized", probes_opt)):
     center_j = float(np.asarray(probes)[-1, center_probe, 1])
     print(f"j_z at center probe, final time: {name} = {center_j:.4e}")
 
 fig_loss, ax_loss = plt.subplots(figsize=(8, 5))
-ax_loss.semilogy(loss_history)
-ax_loss.set_xlabel("Adam step")
+for number, coarse_fit in enumerate(coarse_fits, start=1):
+    label = f"{COARSE_NX}^2, start {number}"
+    ax_loss.semilogy(loss_curve(coarse_fit), "o--", ms=4, label=label)
+ax_loss.semilogy(loss_history, "ks-", ms=4, label=f"{NX}^2, from the best start")
+ax_loss.axhline(1.0, color="0.5", lw=1, label="noise level")
+ax_loss.set_xlabel("Gauss-Newton step")
 ax_loss.set_ylabel("loss")
+ax_loss.legend(frameon=False)
 ax_loss.set_title("Effective resistivity inversion: loss history")
 ax_loss.grid(True, which="both", ls="--", alpha=0.5)
 fig_loss.savefig(OUTDIR / "loss_history.png", dpi=150, bbox_inches="tight")
@@ -649,7 +711,8 @@ np.savez_compressed(
     times=times,
     theta_true=np.asarray(theta_true),
     theta_recovered=np.asarray(theta),
-    loss_history=np.asarray(loss_history),
+    theta_error=np.asarray(theta_error),
+    loss_history=loss_history,
     probes_obs=np.asarray(probes_obs),
     probes_uniform=np.asarray(probes_uniform),
     probes_optimized=np.asarray(probes_opt),

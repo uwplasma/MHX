@@ -37,6 +37,7 @@ class CompressibleResult:
     compile_seconds: float
     run_seconds: float
     device_count: int
+    lengths: tuple[float, float, float] = (2.0 * np.pi,) * 3
 
     @property
     def final_state(self) -> CompressibleState:
@@ -141,7 +142,7 @@ class CompressibleResult:
             }
         )
 
-        k = mhd3d.wavevectors(self.shape, (2.0 * jnp.pi,) * 3)
+        k = mhd3d.wavevectors(self.shape, self.lengths)
         final = self.final_state
         density = np.exp(
             np.asarray(
@@ -264,7 +265,7 @@ def run_compressible(simulation) -> CompressibleResult:
     diagnostics: dict[str, object] = {
         "final_density_relative_spread": float(jnp.std(jnp.exp(lnrho))),
         "final_magnetic_divergence_linf": float(
-            mhd3d.divergence_linf(final.b_hat, k)
+            mhd3d.divergence_linf(final.b_hat, k, shape=shape)
         ),
         "final_velocity_max": float(
             jnp.max(
@@ -299,4 +300,5 @@ def run_compressible(simulation) -> CompressibleResult:
         compile_seconds=chunks.compile_seconds,
         run_seconds=chunks.run_seconds,
         device_count=device_count,
+        lengths=lengths,
     )

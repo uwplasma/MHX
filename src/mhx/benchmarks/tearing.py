@@ -9,6 +9,7 @@ import jax.numpy as jnp
 
 from mhx.config import RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics
+from mhx.diagnostics.reduced_mhd import check_resolved_mode
 from mhx.equations.reduced_mhd import reduced_mhd_rhs
 from mhx.grids import CartesianGrid
 from mhx.numerics import spectral_diffusion_preconditioner
@@ -41,6 +42,7 @@ def run_linear_tearing_smoke(
     """Run the deterministic FAST reduced-MHD smoke benchmark."""
     numerics = config.numerics.validated()
     grid = CartesianGrid.from_mesh_config(config.mesh)
+    check_resolved_mode(config.diagnostics.mode, grid.shape)
     equilibrium_parameters = dict(config.physics.equilibrium_parameters)
     if not equilibrium_parameters and config.physics.equilibrium == "cosine_tearing":
         equilibrium_parameters = {"perturbation_amplitude": perturbation_amplitude}
