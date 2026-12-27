@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from mhx.config import (
@@ -126,3 +128,27 @@ def test_legacy_spectral_method_maps_to_explicit_spatial_method() -> None:
     numerics = NumericsConfig.from_mapping({"method": "spectral"})
 
     assert numerics.spatial_method == "fft_pseudospectral"
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ({"tmie": {}}, "'tmie' at the top level; did you mean 'time'"),
+        ({"physics": {"resistivty": 1.0}}, "'resistivty' in .physics.; did you mean 'resistivity'"),
+        ({"mesh": {"shpae": [8, 8]}}, "did you mean 'shape'"),
+        ({"time": {"dt_max": 1.0, "zzz": 1.0}}, "in .time."),
+        ({"numerics": {"zzz": 1}}, "known: spatial_method"),
+        ({"diagnostics": {"quantity": []}}, "did you mean 'quantities'"),
+    ],
+)
+def test_unknown_keys_raise_and_name_the_nearest_key(table, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        RunConfig.from_mapping(table)
+
+
+def test_quotes_and_backslashes_survive_a_toml_round_trip(tmp_path: Path) -> None:
+    original = RunConfig(name='a "quoted" name', output_dir=Path("out\\é"))
+    path = tmp_path / "run.toml"
+    path.write_text(original.to_toml(), encoding="utf-8")
+
+    assert load_config(path) == original
