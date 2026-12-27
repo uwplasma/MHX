@@ -1248,9 +1248,9 @@ def benchmark_double_harris_parameter_sweep(
         str,
         typer.Option(
             "--modes",
-            help="Comma-separated Fourier modes as mx:my entries, e.g. 1:1,2:1,3:1.",
+            help="Comma-separated Fourier modes as mx:my entries, e.g. 2:1,4:1,6:1.",
         ),
-    ] = "2:1,2:2,4:1",
+    ] = "2:1,4:1,6:1",
     widths: Annotated[
         str,
         typer.Option("--widths", help="Comma-separated sheet widths for width sweep."),

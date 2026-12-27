@@ -1225,7 +1225,7 @@ def plot_double_harris_seeded_long_run(
             np.maximum(np.abs(flux_values), tiny),
             color="#d96c2c",
             linewidth=1.2,
-            label=r"$2|\hat{\delta\psi}_{mn}|$",
+            label=r"$\psi_{\mathrm{rec}}$",
         )
         if island_values is not None:
             proxy_axis.semilogy(
