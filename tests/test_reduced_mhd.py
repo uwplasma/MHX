@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import pytest
 
 from mhx.benchmarks import linear_tearing_initial_state, run_linear_tearing_smoke
+from mhx.benchmarks.current_sheet import _dominant_low_mode_flux_amplitude
 from mhx.config import MeshConfig, PhysicsConfig, RunConfig, TimeConfig
 from mhx.diagnostics import (
     DiagnosticContext,
@@ -24,6 +25,7 @@ from mhx.diagnostics import (
     trajectory_energies,
     trajectory_mode_amplitude,
 )
+from mhx.diagnostics import reduced_mhd as reduced_mhd_diagnostics
 from mhx.equations.arakawa_reduced_mhd import arakawa_reduced_mhd_rhs
 from mhx.equations.reduced_mhd import (
     current_density,
@@ -36,7 +38,7 @@ from mhx.equations.reduced_mhd import (
 )
 from mhx.grids import CartesianGrid
 from mhx.numerics.spectral import laplacian, parseval_weight, spectral_wavenumbers
-from mhx.state import ReducedMHDParams, ReducedMHDState
+from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
 from mhx.time_integrators import advance_rk4, evolve_rk4
 
 
@@ -214,6 +216,36 @@ def test_ideal_arakawa_rhs_conserves_the_energy(shape) -> None:
     rhs = arakawa_reduced_mhd_rhs(state, params, lengths=lengths)
     energy, rate = jax.jvp(lambda s: total_energy(s, lengths=lengths), (state,), (rhs,))
     assert abs(float(rate)) < 1.0e-12 * float(energy)
+
+
+def test_energy_diagnostic_transforms_only_the_states_it_reports(monkeypatch) -> None:
+    psi, omega = jax.random.normal(jax.random.PRNGKey(1), (2, 7, 8, 10))
+    trajectory = ReducedMHDTrajectory(
+        times=jnp.arange(1.0, 8.0), states=ReducedMHDState(psi=psi, omega=omega)
+    )
+    lengths = (2.0, 3.0)
+    history = trajectory_energies(trajectory, lengths=lengths)
+    energies = []
+    original = reduced_mhd_diagnostics._mode_energy
+
+    def counted(field, **options):
+        energies.append(field.shape)
+        return original(field, **options)
+
+    monkeypatch.setattr(reduced_mhd_diagnostics, "_mode_energy", counted)
+    diagnostics = compute_reduced_mhd_diagnostics(
+        trajectory,
+        initial_state=ReducedMHDState(psi=psi[0], omega=omega[0]),
+        lengths=lengths,
+        quantities=("energy",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["initial_total_energy"] == float(history["total"][0])
+    for name in ("total", "magnetic", "kinetic"):
+        assert diagnostics[f"final_{name}_energy"] == float(history[name][-1])
+    # Magnetic and kinetic, for the initial and the final state.
+    assert len(energies) == 4
 
 
 def test_linear_tearing_smoke_runs_and_reports_energy() -> None:
@@ -424,3 +456,93 @@ def compute_diagnostics_context_for_test(trajectory, state0, grid):
         mode=(1, 1),
         fit_time_window=None,
     )
+
+
+@pytest.mark.parametrize("mode", [(1, 0), (0, 3), (2, 1), (0, 0), (8, 0), (8, 8)])
+def test_flux_amplitude_is_the_seed_amplitude_for_every_mode(mode) -> None:
+    index = 2.0 * jnp.pi * jnp.arange(16) / 16
+    psi = 1.0e-3 * jnp.cos(mode[0] * index)[:, None] * jnp.cos(mode[1] * index)[None, :]
+    state = ReducedMHDState(psi=psi, omega=jnp.zeros_like(psi))
+
+    assert float(reconnected_flux_amplitude(state, mode=mode)) == pytest.approx(1.0e-3)
+
+
+def test_a_mode_outside_the_grid_raises(monkeypatch) -> None:
+    import mhx
+    from mhx.benchmarks.tearing import run_linear_tearing_smoke
+    from mhx.config import DiagnosticsConfig, RunConfig
+
+    state = ReducedMHDState(psi=jnp.zeros((16, 8)), omega=jnp.zeros((16, 8)))
+    for mode in ((9, 0), (0, 5), (-9, 0)):
+        with pytest.raises(ValueError, match="not resolved"):
+            mode_amplitude(state, mode=mode)
+
+    def fail_if_stepped(*args, **kwargs):
+        raise AssertionError("time stepping should not start for an unresolved diagnostic mode")
+
+    monkeypatch.setattr("mhx.simulation.run_chunks", fail_if_stepped)
+    monkeypatch.setattr("mhx.benchmarks.tearing.evolve_rk4", fail_if_stepped)
+
+    with pytest.raises(ValueError, match=r"mode \(5, 0\) is not resolved on a \(8, 8\) grid"):
+        mhx.Simulation(
+            shape=(8, 8),
+            diagnostics=DiagnosticsConfig(quantities=("energy", "mode_growth"), mode=(5, 0)),
+        ).run()
+
+    cfg = RunConfig(
+        mesh=MeshConfig(shape=(8, 8)),
+        diagnostics=DiagnosticsConfig(quantities=("energy", "mode_growth"), mode=(5, 0)),
+    )
+    with pytest.raises(ValueError, match=r"mode \(5, 0\) is not resolved on a \(8, 8\) grid"):
+        run_linear_tearing_smoke(cfg)
+
+
+def test_growth_fit_leaves_out_zero_samples() -> None:
+    import json
+
+    times = jnp.linspace(0.0, 1.0, 8)
+    amplitudes = 2.0 * jnp.exp(0.4 * times)
+
+    assert float(fit_exponential_growth(times, amplitudes.at[0].set(0.0))) == pytest.approx(0.4)
+    assert jnp.isnan(fit_exponential_growth(times, jnp.zeros(8)))
+    assert jnp.isnan(fit_exponential_growth(times, amplitudes.at[3].set(jnp.nan)))
+
+    zero = ReducedMHDState(psi=jnp.zeros((8, 8)), omega=jnp.zeros((8, 8)))
+    saved = ReducedMHDState(psi=jnp.zeros((2, 8, 8)), omega=jnp.zeros((2, 8, 8)))
+    diagnostics = compute_reduced_mhd_diagnostics(
+        ReducedMHDTrajectory(jnp.asarray([1.0, 2.0]), saved),
+        initial_state=zero,
+        lengths=(1.0, 1.0),
+        quantities=("mode_growth",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["gamma_fit"] is None
+    assert diagnostics["fit_sample_count"] == 0.0
+    json.dumps(diagnostics, allow_nan=False)
+
+
+def test_initial_mode_amplitude_is_that_of_the_initial_state() -> None:
+    psi = jnp.zeros((16, 16)).at[0, 0].set(256.0)
+    initial = ReducedMHDState(psi=psi, omega=psi)
+    saved = jnp.zeros((2, 16, 16)).at[:, 0, 0].set(128.0)
+    diagnostics = compute_reduced_mhd_diagnostics(
+        ReducedMHDTrajectory(jnp.asarray([1.0, 2.0]), ReducedMHDState(saved, saved)),
+        initial_state=initial,
+        lengths=(1.0, 1.0),
+        quantities=("mode_growth",),
+        mode=(1, 1),
+        fit_time_window=None,
+    )
+    assert diagnostics["initial_mode_amplitude"] == pytest.approx(1.0)
+    assert diagnostics["final_mode_amplitude"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("mode", [(1, 0), (2, 1)])
+def test_current_sheet_benchmark_reports_the_seed_amplitude(mode) -> None:
+    index = 2.0 * jnp.pi * jnp.arange(16) / 16
+    psi = 1.0e-3 * jnp.cos(mode[0] * index)[:, None] * jnp.cos(mode[1] * index)[None, :]
+    amplitude, found = _dominant_low_mode_flux_amplitude(psi)
+
+    assert amplitude == pytest.approx(1.0e-3)
+    assert tuple(map(abs, found)) == mode

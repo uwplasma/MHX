@@ -48,6 +48,7 @@ class MHD3DResult:
     compile_seconds: float
     run_seconds: float
     device_count: int
+    lengths: tuple[float, float, float] = (2.0 * np.pi,) * 3
     valid: bool | Array = True
     unstable_dt: bool | Array = False
 
@@ -140,7 +141,7 @@ class MHD3DResult:
             }
         )
 
-        k = mhd3d.wavevectors(self.shape, (2.0 * jnp.pi,) * 3)
+        k = mhd3d.wavevectors(self.shape, self.lengths)
         final = self.final_state
         current = mhd3d.to_physical(
             mhd3d.curl_hat(final.b_hat, k), shape=self.shape
@@ -383,6 +384,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
         compile_seconds=chunks.compile_seconds,
         run_seconds=chunks.run_seconds,
         device_count=device_count,
+        lengths=lengths,
         valid=valid,
         unstable_dt=chunks.unstable_dt,
     )
