@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 from jaxtyping import Array
 
@@ -165,8 +167,15 @@ def magnetic_divergence_linf(state: ReducedMHDState, *, lengths: tuple[float, fl
     return jnp.max(jnp.abs(div_b))
 
 
+def check_resolved_mode(mode: tuple[int, int], shape: tuple[int, ...]) -> None:
+    """Raise ``ValueError`` if ``mode`` exceeds the Nyquist index of ``shape``."""
+    if any(abs(index) > points // 2 for index, points in zip(mode, shape, strict=True)):
+        raise ValueError(f"mode {tuple(mode)} is not resolved on a {shape} grid")
+
+
 def mode_amplitude(state: ReducedMHDState, *, mode: tuple[int, int]) -> Array:
     """Return the absolute normalized Fourier amplitude of ``psi`` for a mode."""
+    check_resolved_mode(mode, state.psi.shape)
     nx, ny = state.psi.shape[-2:]
     psi_hat = jnp.fft.rfftn(state.psi) / state.psi.size
     # A real field has |c(-k)| = |c(k)|; fold modes past the half spectrum.
@@ -180,12 +189,19 @@ def reconnected_flux_amplitude(state: ReducedMHDState, *, mode: tuple[int, int])
     r"""Return a real-harmonic reconnected-flux proxy for a Fourier mode.
 
     ``mode_amplitude`` returns the normalized complex FFT coefficient
-    ``|\hat\psi_k|``.  For a real field containing a single perturbation
-    ``\psi_1 \cos(k\cdot x)``, the coefficient at ``+k`` is ``\psi_1/2``.
-    This helper therefore returns ``2|\hat\psi_k|`` so that it recovers the
-    physical cosine amplitude used in Rutherford island-width estimates.
+    ``|\hat\psi_k|``. This helper adds it over both signs of both mode numbers,
+    so that it recovers the physical amplitude ``A`` used in Rutherford
+    island-width estimates for ``A \cos(k\cdot x)`` (two coefficients ``A/2``),
+    for the seed ``A \cos(k_x x) \cos(k_y y)`` (four ``A/4``), and for the mean
+    and the shortest grid wave (one ``A``).
     """
-    return 2.0 * mode_amplitude(state, mode=mode)
+    mode_x, mode_y = mode
+    points_x, points_y = state.psi.shape
+    # +k and -k, and both signs of the y index; equal grid modes count once.
+    modes = {
+        (x % points_x, y % points_y): (x, y) for x in (mode_x, -mode_x) for y in (mode_y, -mode_y)
+    }
+    return sum(mode_amplitude(state, mode=item) for item in modes.values())
 
 
 def rutherford_island_full_width(
@@ -234,18 +250,21 @@ def trajectory_mode_amplitude(
 
 
 def fit_exponential_growth(times: Array, amplitudes: Array) -> Array:
-    r"""Fit ``amplitude ≈ A exp(γ t)`` and return ``γ``."""
+    r"""Fit ``amplitude ≈ A exp(γ t)`` to the positive samples and return ``γ``.
+
+    A sample of zero has no logarithm and is left out. The result is NaN if
+    fewer than two samples remain.
+    """
     if times.shape[0] < 2:
         raise ValueError("at least two samples are required for a growth-rate fit")
-    log_amplitudes = jnp.log(jnp.maximum(amplitudes, jnp.finfo(amplitudes.dtype).tiny))
-    centered_time = times - jnp.mean(times)
-    centered_log = log_amplitudes - jnp.mean(log_amplitudes)
+    used = ~(amplitudes <= 0.0)  # NaN samples stay, so that a failed run gives NaN
+    count = jnp.maximum(jnp.sum(used), 1)
+    log_amplitudes = jnp.log(jnp.where(used, amplitudes, 1.0))
+    centered_time = jnp.where(used, times - jnp.sum(times * used) / count, 0.0)
     denominator = jnp.sum(centered_time**2)
-    return jnp.where(
-        denominator == 0.0,
-        jnp.nan,
-        jnp.sum(centered_time * centered_log) / denominator,
-    )
+    enough = jnp.sum(used) > 1
+    slope = jnp.sum(centered_time * log_amplitudes) / jnp.where(enough, denominator, 1.0)
+    return jnp.where(enough, slope, jnp.nan)
 
 
 def select_fit_window(
@@ -424,7 +443,9 @@ def default_diagnostics_registry() -> DiagnosticsRegistry:
 
 
 def _energy_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
-    energies = trajectory_energies(context.trajectory, lengths=context.lengths)
+    # Only the final energies are reported, so the other saved states are left out.
+    final = jax.tree.map(lambda leaf: leaf[-1:], context.trajectory)
+    energies = trajectory_energies(final, lengths=context.lengths)
     return {
         "initial_total_energy": float(total_energy(context.initial_state, lengths=context.lengths)),
         "final_total_energy": float(energies["total"][-1]),
@@ -440,19 +461,22 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         amplitudes,
         window=context.fit_time_window,
     )
+    gamma_fit = (
+        float(fit_exponential_growth(fit_times, fit_amplitudes))
+        if fit_times.shape[0] > 1
+        else None
+    )
+    if gamma_fit is not None and not math.isfinite(gamma_fit):
+        gamma_fit = None
     return {
         "diagnostic_mode": list(context.mode),
         "fit_time_window": (
             None if context.fit_time_window is None else list(context.fit_time_window)
         ),
-        "fit_sample_count": float(fit_times.shape[0]),
-        "initial_mode_amplitude": float(amplitudes[0]),
+        "fit_sample_count": float(jnp.sum(fit_amplitudes > 0.0)),
+        "initial_mode_amplitude": float(mode_amplitude(context.initial_state, mode=context.mode)),
         "final_mode_amplitude": float(amplitudes[-1]),
-        "gamma_fit": (
-            float(fit_exponential_growth(fit_times, fit_amplitudes))
-            if fit_times.shape[0] > 1
-            else None
-        ),
+        "gamma_fit": gamma_fit,
     }
 
 
