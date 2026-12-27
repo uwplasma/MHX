@@ -371,16 +371,18 @@ class Simulation:
         if not len(self.lower) == len(self.upper) == len(self.shape):
             raise ValueError("lower, upper and shape must have the same length")
         for low, high in zip(self.lower, self.upper, strict=True):
-            if (is_known(low) and not np.all(np.isfinite(low))) or (
-                is_known(high) and not np.all(np.isfinite(high))
+            lo_val = np.asarray(low) if is_known(low) else None
+            hi_val = np.asarray(high) if is_known(high) else None
+            if (lo_val is not None and not np.all(np.isfinite(lo_val))) or (
+                hi_val is not None and not np.all(np.isfinite(hi_val))
             ):
                 raise ValueError("lower and upper must be finite")
-            length = high - low
-            # A traced value has no sign yet, so that the box stays differentiable.
-            if is_known(length):
-                if not np.all(np.isfinite(length)):
+            # Compare known bounds on the host before subtraction so closed-over
+            # JAX arrays inside jax.jit stay concrete; traced bounds stay differentiable.
+            if lo_val is not None and hi_val is not None:
+                if not np.all(np.isfinite(hi_val - lo_val)):
                     raise ValueError("lower and upper must be finite")
-                if np.any(np.asarray(length) <= 0.0):
+                if np.any(hi_val <= lo_val):
                     raise ValueError("upper must exceed lower in every direction")
         require_nonnegative(self._dissipation_coefficients())
         if self.dt <= 0.0:

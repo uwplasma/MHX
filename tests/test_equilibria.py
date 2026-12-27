@@ -145,3 +145,24 @@ def test_single_mode_refuses_a_mode_along_y() -> None:
         build_equilibrium("single_mode_3d", {"mode": [1, 2, 1]})
     with pytest.raises(ValueError, match="mode must have 3 entries"):
         build_equilibrium("single_mode_3d", {"mode": [1, 0]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 0.9, 1]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("single_mode_3d", {"mode": [1.5, 0, 1]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("cp_alfven", {"mode": 1.5})
+
+
+def test_harris_perturbation_mode_checks_length_and_integers_even_at_zero_amplitude() -> None:
+    with pytest.raises(ValueError, match="perturbation_mode must have 2 entries"):
+        build_equilibrium(
+            "periodic_double_harris",
+            {"perturbation_amplitude": 0.0, "perturbation_mode": [0, 1, 2]},
+        )
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium(
+            "periodic_double_harris",
+            {"perturbation_amplitude": 0.0, "perturbation_mode": [0, 1.5]},
+        )
+    with pytest.raises(ValueError, match="perturbation_mode must have 2 entries"):
+        PeriodicDoubleHarrisEquilibrium(perturbation_amplitude=0.0, perturbation_mode=(0, 1, 2))
