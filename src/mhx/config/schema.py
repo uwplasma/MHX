@@ -10,7 +10,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from typing import Any
 
-from mhx._checks import require_positive
+from mhx._checks import require_int, require_positive
 from mhx.versioning import require_supported_api_version
 
 try:  # pragma: no cover - exercised only on Python 3.10.
@@ -22,7 +22,10 @@ except ModuleNotFoundError:  # pragma: no cover
 def _tuple_from(value: Any, *, length: int, name: str, cast: type) -> tuple[Any, ...]:
     if value is None:
         raise ValueError(f"{name} must not be None")
-    values = tuple(cast(item) for item in value)
+    if cast is int:
+        values = tuple(require_int(item, name=name) for item in value)
+    else:
+        values = tuple(cast(item) for item in value)
     if len(values) != length:
         raise ValueError(f"{name} must have length {length}, got {len(values)}")
     return values
