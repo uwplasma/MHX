@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import jax
+import numpy as np
 
 
 def is_known(value: Any) -> bool:
@@ -20,3 +22,16 @@ def require_positive(message: str, *values: Any) -> None:
     """Raise ``ValueError(message)`` if a known value is not positive."""
     if any(is_known(value) and value <= 0.0 for value in values):
         raise ValueError(message)
+
+
+def require_nonnegative(values: Iterable[tuple[str, Any]]) -> None:
+    """Raise ``ValueError`` if a known value is negative, NaN or infinite.
+
+    ``values`` holds pairs of a name and a value. Traced values are skipped.
+    """
+    for name, value in values:
+        if is_known(value):
+            if not np.all(np.isfinite(value)):
+                raise ValueError(f"{name} must be finite, got {value}")
+            if np.any(np.asarray(value) < 0.0):
+                raise ValueError(f"{name} must be non-negative, got {value}")
