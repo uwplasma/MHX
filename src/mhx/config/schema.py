@@ -162,9 +162,11 @@ INTEGRATORS_3D = ("rk4", "if_rk3", "etdrk4")
 
 
 def _parameter_value(value: Any) -> Any:
-    """Keep list-valued equilibrium parameters and cast scalars to float."""
+    """Keep list, bool, and int equilibrium parameters and cast other scalars to float."""
     if isinstance(value, (list, tuple)):
         return list(value)
+    if isinstance(value, (bool, int)):
+        return value
     return float(value)
 
 
