@@ -156,8 +156,8 @@ def test_solenoidality_of_b_is_preserved() -> None:
         state, nonlinear, zero_decay, dt=2.0e-3, steps=100, save_every=100
     )
     final = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
-    scale = float(jnp.max(jnp.abs(final.b_hat)))
-    assert float(mhd3d.divergence_linf(final.b_hat, k)) < 1.0e-10 * scale
+    scale = float(jnp.max(jnp.abs(final.b_hat))) / np.prod(shape)
+    assert float(mhd3d.divergence_linf(final.b_hat, k, shape=shape)) < 1.0e-10 * scale
 
 
 def test_c2_pseudosound_density_scales_as_mach_squared() -> None:
