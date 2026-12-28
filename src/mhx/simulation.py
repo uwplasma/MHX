@@ -234,6 +234,9 @@ class Simulation:
         device_count: Number of JAX devices. Leave unset for one device.
         verbose: Print configuration and timing information.
         terms: Extra MHX physics terms applied to the right-hand side.
+        forcing: Constant force of an ``"mhd3d"`` run, an ``MHD3DState`` of half-spectrum
+            fields that is added to the right-hand sides of ``v`` and ``B``. Its gradient
+            part and the modes above the two-thirds filter are removed first.
         solver: Tolerances, iteration limits and preconditioner of the
             ``"backward_euler"`` integrator. Its other entries are not read.
         diagnostics: Diagnostics of a 2D run, besides energy and divergence.

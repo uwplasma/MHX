@@ -104,6 +104,69 @@ def to_physical_trajectory(
     )
 
 
+def _flux_form(
+    state_hat: ReducedMHDState,
+    kx: Array,
+    ky: Array,
+    inverse_k_squared: Array,
+    mask: Array,
+    shape: tuple[int, int],
+) -> tuple[Array, Array]:
+    r"""Return the dealiased nonlinear terms from products of first derivatives.
+
+    With ``ω = ∇²φ``, the brackets of the vorticity equation are second
+    derivatives of the Reynolds and Maxwell stresses,
+
+    ``[φ, ω] - [ψ, ∇²ψ] = ∂x∂y q - (∂x² - ∂y²) p``,
+
+    ``p = φ_x φ_y - ψ_x ψ_y``, ``q = φ_x² - φ_y² - ψ_x² + ψ_y²``.
+
+    The mask keeps the modes ``|m| < n/3``. A product of two filtered fields has
+    ``|m| < 2n/3``, so its aliases fall on ``|m| > n/3``, outside the mask. Every
+    kept mode of a product is then exact, and the identity holds to rounding.
+    """
+    psi_hat = state_hat.psi * mask
+    phi_hat = -state_hat.omega * inverse_k_squared
+    gradients = jnp.stack((kx * phi_hat, ky * phi_hat, kx * psi_hat, ky * psi_hat))
+    phi_x, phi_y, psi_x, psi_y = jnp.fft.irfft2(1j * gradients, s=shape)
+    advection_hat, p_hat, q_hat = jnp.fft.rfft2(
+        jnp.stack(
+            (
+                phi_x * psi_y - phi_y * psi_x,
+                phi_x * phi_y - psi_x * psi_y,
+                phi_x**2 - phi_y**2 - psi_x**2 + psi_y**2,
+            )
+        )
+    )
+    return -(mask * advection_hat), mask * (kx * ky * q_hat - (kx**2 - ky**2) * p_hat)
+
+
+def _bracket_form(
+    state_hat: ReducedMHDState,
+    kx: Array,
+    ky: Array,
+    k_squared: Array,
+    safe_k_squared: Array,
+    shape: tuple[int, int],
+) -> tuple[Array, Array]:
+    """Return the nonlinear terms from Poisson brackets, without a filter."""
+    phi_hat = jnp.where(k_squared == 0.0, 0.0, -state_hat.omega / safe_k_squared)
+    fields = jnp.stack((phi_hat, state_hat.psi, state_hat.omega, -k_squared * state_hat.psi))
+    phi_x, psi_x, omega_x, lap_psi_x, phi_y, psi_y, omega_y, lap_psi_y = jnp.fft.irfft2(
+        1j * jnp.concatenate((kx * fields, ky * fields)), s=shape
+    )
+    phi_psi_hat, phi_omega_hat, psi_lap_psi_hat = jnp.fft.rfft2(
+        jnp.stack(
+            (
+                phi_x * psi_y - phi_y * psi_x,
+                phi_x * omega_y - phi_y * omega_x,
+                psi_x * lap_psi_y - psi_y * lap_psi_x,
+            )
+        )
+    )
+    return -phi_psi_hat, psi_lap_psi_hat - phi_omega_hat
+
+
 def reduced_mhd_rhs_spectral(
     state_hat: ReducedMHDState,
     params: ReducedMHDParams,
@@ -115,12 +178,12 @@ def reduced_mhd_rhs_spectral(
 ) -> ReducedMHDState:
     r"""Return the reduced-MHD right-hand side in half-spectrum Fourier space.
 
-    The implementation reuses the Fourier coefficients of ``ψ`` and ``ω``.
-    Eight physical derivatives are evaluated in one inverse-FFT batch, and the
-    three Poisson brackets are returned to Fourier space in one forward-FFT
-    batch. This is algebraically equivalent to :func:`reduced_mhd_rhs`, but it
-    removes repeated transforms and reduces collective-launch overhead when the
-    fields are sharded. ``ny`` is the physical last-axis size.
+    With ``dealiasing="two_thirds"`` the nonlinear terms are computed in flux
+    form, with 4 inverse and 3 forward transforms. Without a filter they are
+    computed as Poisson brackets, with 8 inverse and 3 forward transforms. Both
+    forms give the same result when products are free of aliasing, which the
+    filter guarantees. With aliasing they differ, and the flux form is unstable.
+    ``ny`` is the physical last-axis size.
     """
     if state_hat.psi.ndim != 2 or state_hat.omega.shape != state_hat.psi.shape:
         raise ValueError("spectral reduced-MHD fields must have the same 2D shape")
@@ -131,64 +194,28 @@ def reduced_mhd_rhs_spectral(
 
     shape = _physical_shape(state_hat.psi.shape, ny)
     half = state_hat.psi.shape[-1]
-    kx = spectral_wavenumbers(shape[0], lengths[0])[:, None]
-    ky = jnp.abs(spectral_wavenumbers(shape[1], lengths[1])[:half])[None, :]
-    k_squared = kx**2 + ky**2
-    safe_k_squared = jnp.where(k_squared == 0.0, 1.0, k_squared)
-    # A first derivative of the Nyquist mode of a real field is not real, so
-    # it is set to zero, as a one-axis real transform does.
-    if shape[0] % 2 == 0:
-        kx = kx.at[shape[0] // 2].set(0.0)
-    if shape[1] % 2 == 0:
-        ky = ky.at[:, -1].set(0.0)
+    # The grid factors depend only on the shape and the box, so they are computed
+    # once when the program is traced and not in every step.
+    with jax.ensure_compile_time_eval():
+        kx = spectral_wavenumbers(shape[0], lengths[0])[:, None]
+        ky = jnp.abs(spectral_wavenumbers(shape[1], lengths[1])[:half])[None, :]
+        k_squared = kx**2 + ky**2
+        safe_k_squared = jnp.where(k_squared == 0.0, 1.0, k_squared)
+        # A first derivative of the Nyquist mode of a real field is not real, so
+        # it is set to zero, as a one-axis real transform does.
+        if shape[0] % 2 == 0:
+            kx = kx.at[shape[0] // 2].set(0.0)
+        if shape[1] % 2 == 0:
+            ky = ky.at[:, -1].set(0.0)
+        mask = two_thirds_mask(shape)[:, :half]
+        inverse_k_squared = mask / safe_k_squared
 
     if dealiasing == "two_thirds":
-        nonlinear_mask = two_thirds_mask(shape)[:, :half]
-        psi_nonlinear_hat = state_hat.psi * nonlinear_mask
-        omega_nonlinear_hat = state_hat.omega * nonlinear_mask
+        dpsi_hat, domega_hat = _flux_form(state_hat, kx, ky, inverse_k_squared, mask, shape)
     else:
-        nonlinear_mask = jnp.ones(state_hat.psi.shape, dtype=bool)
-        psi_nonlinear_hat = state_hat.psi
-        omega_nonlinear_hat = state_hat.omega
-
-    phi_hat = jnp.where(
-        k_squared == 0.0,
-        0.0,
-        -omega_nonlinear_hat / safe_k_squared,
-    )
-    lap_psi_nonlinear_hat = -k_squared * psi_nonlinear_hat
-    derivative_hats = jnp.stack(
-        (
-            1j * kx * phi_hat,
-            1j * ky * phi_hat,
-            1j * kx * psi_nonlinear_hat,
-            1j * ky * psi_nonlinear_hat,
-            1j * kx * omega_nonlinear_hat,
-            1j * ky * omega_nonlinear_hat,
-            1j * kx * lap_psi_nonlinear_hat,
-            1j * ky * lap_psi_nonlinear_hat,
-        )
-    )
-    derivatives = jnp.fft.irfft2(derivative_hats, s=shape)
-    phi_x, phi_y, psi_x, psi_y, omega_x, omega_y, lap_psi_x, lap_psi_y = derivatives
-
-    brackets = jnp.stack(
-        (
-            phi_x * psi_y - phi_y * psi_x,
-            phi_x * omega_y - phi_y * omega_x,
-            psi_x * lap_psi_y - psi_y * lap_psi_x,
-        )
-    )
-    bracket_hats = jnp.fft.rfft2(brackets) * nonlinear_mask
-    dpsi_hat = (
-        -bracket_hats[0]
-        - params.resistivity * k_squared * state_hat.psi
-    )
-    domega_hat = (
-        -bracket_hats[1]
-        + bracket_hats[2]
-        - params.viscosity * k_squared * state_hat.omega
-    )
+        dpsi_hat, domega_hat = _bracket_form(state_hat, kx, ky, k_squared, safe_k_squared, shape)
+    dpsi_hat = dpsi_hat - params.resistivity * k_squared * state_hat.psi
+    domega_hat = domega_hat - params.viscosity * k_squared * state_hat.omega
     base_rhs_hat = ReducedMHDState(psi=dpsi_hat, omega=domega_hat)
 
     if not terms:
