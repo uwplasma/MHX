@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import math
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields, replace
+from difflib import get_close_matches
 from pathlib import Path
 from typing import Any
 
-from mhx._checks import require_positive
+from mhx._checks import require_int, require_positive
 from mhx.versioning import require_supported_api_version
 
 try:  # pragma: no cover - exercised only on Python 3.10.
@@ -19,10 +22,42 @@ except ModuleNotFoundError:  # pragma: no cover
 def _tuple_from(value: Any, *, length: int, name: str, cast: type) -> tuple[Any, ...]:
     if value is None:
         raise ValueError(f"{name} must not be None")
-    values = tuple(cast(item) for item in value)
+    if cast is int:
+        values = tuple(require_int(item, name=name) for item in value)
+    else:
+        values = tuple(cast(item) for item in value)
     if len(values) != length:
         raise ValueError(f"{name} must have length {length}, got {len(values)}")
     return values
+
+
+def _section_mapping(mapping: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    """Return a section table if present, or raise when an explicit entry is not a table."""
+    if name not in mapping:
+        return None
+    value = mapping[name]
+    if not isinstance(value, Mapping):
+        raise ValueError(f"[{name}] must be a table, got {type(value).__name__}")
+    return value
+
+
+def _known_keys(
+    mapping: Mapping[str, Any] | None, cls: type, section: str = "", extra: str = ""
+) -> dict[str, Any]:
+    """Return the table, or raise on a non-table or unknown key."""
+    if mapping is None:
+        return {}
+    if not isinstance(mapping, Mapping):
+        place = f"[{section}]" if section else "configuration"
+        raise ValueError(f"{place} must be a table, got {type(mapping).__name__}")
+    known = [item.name for item in fields(cls)] + [extra] * bool(extra)
+    for key in mapping:
+        if key not in known:
+            close = get_close_matches(str(key), known, n=1)
+            hint = f"did you mean {close[0]!r}?" if close else f"known: {', '.join(known)}"
+            place = f"in [{section}]" if section else "at the top level"
+            raise ValueError(f"unknown configuration key {key!r} {place}; {hint}")
+    return dict(mapping)
 
 
 @dataclass(frozen=True)
@@ -36,7 +71,7 @@ class MeshConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> MeshConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "mesh")
         raw_shape = mapping.get("shape", cls.shape)
         if raw_shape is None:
             raise ValueError("mesh.shape must not be None")
@@ -91,7 +126,7 @@ class TimeConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> TimeConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "time")
         return cls(
             t0=float(mapping.get("t0", cls.t0)),
             t1=float(mapping.get("t1", cls.t1)),
@@ -130,9 +165,11 @@ INTEGRATORS_3D = ("rk4", "if_rk3", "etdrk4")
 
 
 def _parameter_value(value: Any) -> Any:
-    """Keep list-valued equilibrium parameters and cast scalars to float."""
+    """Keep list, bool, and int equilibrium parameters and cast other scalars to float."""
     if isinstance(value, (list, tuple)):
         return list(value)
+    if isinstance(value, (bool, int)):
+        return value
     return float(value)
 
 
@@ -161,13 +198,24 @@ class PhysicsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> PhysicsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "physics")
+        raw_eq_params = _section_mapping(mapping, "equilibrium_parameters") or {}
+        raw_term_params = _section_mapping(mapping, "term_parameters") or {}
+        term_parameters: dict[str, dict[str, float]] = {}
+        for name, parameters in raw_term_params.items():
+            if not isinstance(parameters, Mapping):
+                raise ValueError(
+                    f"[physics.term_parameters.{name}] must be a table, "
+                    f"got {type(parameters).__name__}"
+                )
+            term_parameters[str(name)] = {
+                str(key): float(value) for key, value in parameters.items()
+            }
         return cls(
             model=str(mapping.get("model", cls.model)),
             equilibrium=str(mapping.get("equilibrium", cls.equilibrium)),
             equilibrium_parameters={
-                str(key): _parameter_value(value)
-                for key, value in mapping.get("equilibrium_parameters", {}).items()
+                str(key): _parameter_value(value) for key, value in raw_eq_params.items()
             },
             resistivity=float(mapping.get("resistivity", cls.resistivity)),
             viscosity=float(mapping.get("viscosity", cls.viscosity)),
@@ -191,10 +239,7 @@ class PhysicsConfig:
                 )
             ),
             rhs_terms=tuple(str(item) for item in mapping.get("rhs_terms", cls.rhs_terms)),
-            term_parameters={
-                str(name): {str(key): float(value) for key, value in parameters.items()}
-                for name, parameters in mapping.get("term_parameters", {}).items()
-            },
+            term_parameters=term_parameters,
         ).validated()
 
     def validated(self) -> PhysicsConfig:
@@ -248,7 +293,7 @@ class NumericsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> NumericsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "numerics", extra="method")
         legacy_method = mapping.get("method")
         spatial_method = mapping.get("spatial_method")
         if spatial_method is None and legacy_method is not None:
@@ -329,7 +374,7 @@ class DiagnosticsConfig:
 
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any] | None) -> DiagnosticsConfig:
-        mapping = mapping or {}
+        mapping = _known_keys(mapping, cls, "diagnostics")
         quantities = mapping.get("quantities", cls.quantities)
         fit_time_window = mapping.get("fit_time_window", cls.fit_time_window)
         return cls(
@@ -391,16 +436,19 @@ class RunConfig:
     @classmethod
     def from_mapping(cls, mapping: dict[str, Any]) -> RunConfig:
         require_supported_api_version(context="RunConfig loader")
+        if not isinstance(mapping, Mapping):
+            raise ValueError(f"configuration must be a table, got {type(mapping).__name__}")
+        mapping = _known_keys(mapping, cls, extra="api_version")
         if "api_version" in mapping:
             require_supported_api_version(str(mapping["api_version"]), context="RunConfig loader")
         return cls(
             name=str(mapping.get("name", cls.name)),
             output_dir=Path(mapping.get("output_dir", cls.output_dir)),
-            mesh=MeshConfig.from_mapping(mapping.get("mesh")),
-            time=TimeConfig.from_mapping(mapping.get("time")),
-            physics=PhysicsConfig.from_mapping(mapping.get("physics")),
-            numerics=NumericsConfig.from_mapping(mapping.get("numerics")),
-            diagnostics=DiagnosticsConfig.from_mapping(mapping.get("diagnostics")),
+            mesh=MeshConfig.from_mapping(_section_mapping(mapping, "mesh")),
+            time=TimeConfig.from_mapping(_section_mapping(mapping, "time")),
+            physics=PhysicsConfig.from_mapping(_section_mapping(mapping, "physics")),
+            numerics=NumericsConfig.from_mapping(_section_mapping(mapping, "numerics")),
+            diagnostics=DiagnosticsConfig.from_mapping(_section_mapping(mapping, "diagnostics")),
         ).validated()
 
     def validated(self) -> RunConfig:
@@ -462,8 +510,8 @@ class RunConfig:
             for key, value in sorted(parameters.items()):
                 term_parameter_lines += f"{key} = {value}\n"
         return (
-            f'name = "{data["name"]}"\n'
-            f'output_dir = "{data["output_dir"]}"\n\n'
+            f'name = {json.dumps(data["name"], ensure_ascii=False)}\n'
+            f'output_dir = {json.dumps(data["output_dir"], ensure_ascii=False)}\n\n'
             "[mesh]\n"
             f"shape = {data['mesh']['shape']}\n"
             f"lower = {data['mesh']['lower']}\n"

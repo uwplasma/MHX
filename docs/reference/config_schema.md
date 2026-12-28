@@ -11,6 +11,9 @@ Write a starter file with `mhx init <path>`, then run it with
 `mhx.Simulation.from_config(mhx.load_config(path)).run()` does what
 `mhx run` does for the `reduced_mhd`, `mhd3d` and `compressible` models.
 
+A key or section that MHX does not know raises an error that names the nearest
+valid key. For `periodic_double_harris`, the seed is `perturbation_mode = [kx, ky]`.
+
 ## Models
 
 `physics.model` selects the equations.

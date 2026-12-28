@@ -15,6 +15,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
+from mhx._checks import is_known, require_nonnegative
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
 from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
 from mhx.diagnostics.reduced_mhd import check_resolved_mode
@@ -273,7 +274,7 @@ class Simulation:
                 object.__setattr__(self, "integrator", "if_rk3")
             if self.integrator not in ("if_rk3", "etdrk4"):
                 raise ValueError("3D integrator must be 'if_rk3' or 'etdrk4'")
-            if len(self.lower) == 2:
+            if len(self.lower) == len(self.upper) == 2:
                 object.__setattr__(self, "lower", (*self.lower, 0.0))
                 object.__setattr__(self, "upper", (*self.upper, 2.0 * math.pi))
             self._validate_time_settings()
@@ -351,6 +352,26 @@ class Simulation:
 
     def _validate_time_settings(self) -> None:
         """Checks shared by the 2D and 3D paths."""
+        if not len(self.lower) == len(self.upper) == len(self.shape):
+            raise ValueError("lower, upper and shape must have the same length")
+        for low, high in zip(self.lower, self.upper, strict=True):
+            lo_val = np.asarray(low) if is_known(low) else None
+            hi_val = np.asarray(high) if is_known(high) else None
+            if (lo_val is not None and not np.all(np.isfinite(lo_val))) or (
+                hi_val is not None and not np.all(np.isfinite(hi_val))
+            ):
+                raise ValueError("lower and upper must be finite")
+            # Compare known bounds on the host before subtraction so closed-over
+            # JAX arrays inside jax.jit stay concrete; traced bounds stay differentiable.
+            if lo_val is not None and hi_val is not None:
+                if not np.all(np.isfinite(hi_val - lo_val)):
+                    raise ValueError("lower and upper must be finite")
+                if np.any(hi_val <= lo_val):
+                    raise ValueError("upper must exceed lower in every direction")
+        require_nonnegative(
+            (name, getattr(self, name))
+            for name in ("resistivity", "viscosity", "bulk_viscosity")
+        )
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
         if self.t_end <= 0.0:
