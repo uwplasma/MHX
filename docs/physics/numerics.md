@@ -289,24 +289,23 @@ The box length and the time step are parameters like any other. For the box,
 build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
 a traced value, so keep both positive.
 
-`mhx.Simulation.run` differentiates too, except in `dt` and `t_end`. Return
-arrays and flags from a jitted function; the result object itself raises a
-`TypeError` there. A known bad input still raises. A traced one cannot, so
-check two fields of the result:
+`jax.grad` also works through `mhx.Simulation(...).run()` and needs no option.
+`dt` and `t_end` cannot be traced, because they set the number of steps. A
+jitted function must return arrays, not the result object. Backward Euler
+needs double precision (`JAX_ENABLE_X64=1`).
 
-- `valid` is false where a normal run raises, for example for a negative, NaN
-  or infinite dissipation coefficient, and when backward Euler does not
-  converge. Discard the values and derivatives.
+A traced run cannot raise or warn about a traced input. Check two fields of the
+result:
+
+- `valid` is false where a normal run would raise, and when backward Euler does
+  not converge. Discard the values and gradients of such a run.
 - `unstable_dt` is true when the time step was above the stability estimate.
-  False means only that no warning was triggered: backward Euler and the
-  compressible model have no estimate, and the 2D estimate leaves out physics
-  terms.
+  Backward Euler and the compressible model have no estimate, and the 2D
+  estimate leaves out physics terms.
 
-Members of a batch are independent when each one is differentiated by
-itself. For an input that the whole batch shares, take the gradient per
-member, drop those that are not valid, then sum. The gradient of a sum over
-the batch can be NaN if one member is invalid, even when `jnp.where` drops
-its value.
+In a batch, differentiate each member by itself. Then drop the invalid members
+and sum. The gradient of a sum over the batch can be NaN if one member is
+invalid.
 
 ```python
 import mhx
