@@ -24,10 +24,9 @@ PHYSICS_ENTRY_POINT_GROUP = "mhx.physics"
 class PhysicsTerm(Protocol):
     """Stable v1 protocol for reduced-MHD RHS extension terms.
 
-    A term can also list, in a class attribute ``dissipation_coefficients``, the
-    names of its coefficients that damp only when they are not negative. A negative
-    one then raises, or makes a traced run not ``valid``. Without this list MHX
-    cannot judge the term.
+    A term can name its damping coefficients in a class attribute
+    ``dissipation_coefficients``. A negative one then raises, or makes a traced run
+    invalid. Without the attribute they are not checked.
     """
 
     name: ClassVar[str]

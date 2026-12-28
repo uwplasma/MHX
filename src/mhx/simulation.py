@@ -58,14 +58,11 @@ class SimulationResult:
     Use :meth:`print_summary`, :meth:`plot`, and :meth:`save` after a run.
     The full saved field history is available through :attr:`trajectory`.
 
-    ``valid`` is false when backward Euler did not converge. Inside ``jax.grad`` or
-    ``jax.jit`` a traced input cannot raise, so it is also false there where a normal
-    run raises, for example for a negative, NaN or infinite dissipation coefficient; the
-    fields and energies are then NaN. ``unstable_dt`` is true when the time step was
-    above the stability estimate. It does not make a run invalid, but finite results can
-    then be wrong. False means only that no warning was triggered: backward Euler and
-    the compressible model have no estimate, and the 2D estimate leaves out physics
-    terms.
+    ``valid`` is false when backward Euler did not converge. In a traced run it is also
+    false where a normal run would raise, and the fields and energies are then NaN.
+    ``unstable_dt`` is true when the time step was above the stability estimate. The
+    results can then be wrong. Backward Euler and the compressible model have no
+    estimate, and the 2D estimate leaves out physics terms.
     """
 
     trajectory: ReducedMHDTrajectory
@@ -368,7 +365,7 @@ class Simulation:
         """Checks shared by the 2D and 3D paths."""
         if is_traced((self.dt, self.t_end)):
             raise TypeError(
-                "dt and t_end set the number of steps and cannot be traced; to "
+                "dt and t_end set the number of steps and cannot be traced. To "
                 "differentiate in dt, use the functions of mhx.time_integrators"
             )
         if not len(self.lower) == len(self.upper) == len(self.shape):
@@ -439,16 +436,9 @@ class Simulation:
             or an :class:`mhx.simulation3d.MHD3DResult` for ``mhd3d`` runs.
 
         The run works inside ``jax.grad`` and ``jax.jit``, for example with a traced
-        ``resistivity`` or ``upper``. It then prints nothing and the timings are NaN.
-        Return arrays and flags from a jitted function, not the result object. A known
-        bad input still raises. Where a traced one would raise in a normal run, or
-        backward Euler does not converge, ``valid`` is false and the fields and energies
-        are NaN. Their derivatives are NaN or zero: discard them whenever ``valid`` is
-        false. Members of a batch are independent when each is differentiated by itself.
-        For an input shared by the batch, take the gradient per member, drop the invalid
-        ones, then sum. An unstable time step cannot warn there: check ``unstable_dt``,
-        which is always false for backward Euler and the compressible model because they
-        have no stability estimate.
+        ``resistivity`` or ``upper``. It then prints nothing and its timings are NaN.
+        Return arrays from a jitted function, not the result object. A traced input
+        cannot raise or warn, so check ``valid`` and ``unstable_dt`` of the result.
         """
         if self.equations == "mhd3d":
             from mhx.simulation3d import run_mhd3d
@@ -635,11 +625,7 @@ class Simulation:
         return result
 
     def _dissipation_coefficients(self) -> list[tuple[str, Any]]:
-        """Names and values of all coefficients that must be finite and not negative.
-
-        These are the three of the simulation and those that a physics term lists in
-        its ``dissipation_coefficients``.
-        """
+        """Names and values of the coefficients that must be finite and not negative."""
         names = ("resistivity", "viscosity", "bulk_viscosity")
         named = [(name, getattr(self, name)) for name in names]
         for term in self.terms:
@@ -650,11 +636,11 @@ class Simulation:
     def _inputs_are_valid(self) -> bool | jax.Array:
         """Whether the box and every dissipation coefficient are finite and in range.
 
-        Known values were checked before; this finds bad traced ones.
+        Known values were checked before. This finds bad traced ones.
         """
         valid = True
-        # Each axis by itself, with the length that the solver uses: an array of all bounds
-        # would round them to one type. An unsigned length wraps, so the bounds count too.
+        # One axis at a time, because an array of all bounds would round them to one type.
+        # An unsigned length can wrap, so the bounds are compared too.
         for low, high in zip(self.lower, self.upper, strict=True):
             length = high - low
             valid = valid & jnp.all((high > low) & jnp.isfinite(length) & (length > 0.0))

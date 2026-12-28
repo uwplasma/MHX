@@ -40,9 +40,8 @@ def to_host(value: Any, kind: Callable[[Any], Any] = float) -> Any:
 def nan_unless(valid: Any, tree: Any) -> Any:
     """Return ``tree`` where ``valid`` is true, and NaN elsewhere.
 
-    Valid values keep their bits, except subnormal ones on the CPU. Derivatives of an
-    invalid result are NaN, or zero with respect to an input that reaches it only
-    through ``valid``. Discard them. ``jnp.where`` on the leaves would make all zero.
+    Derivatives of an invalid result are NaN or zero and must be discarded. With
+    ``jnp.where`` on the leaves they would all be zero and look valid.
     """
     factor = jnp.where(valid, 1.0, jnp.nan)
 
