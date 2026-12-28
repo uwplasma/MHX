@@ -121,3 +121,48 @@ def test_orszag_tang_fills_any_periodic_box(lengths) -> None:
 
     assert float(magnetic_energy(state, lengths=lengths)) == pytest.approx(0.5, rel=1.0e-6)
     assert float(kinetic_energy(state, lengths=lengths)) == pytest.approx(0.5, rel=1.0e-6)
+
+
+@pytest.mark.parametrize("name", ["cosine_tearing", "periodic_double_harris", "zero"])
+def test_unknown_equilibrium_parameters_raise(name) -> None:
+    with pytest.raises(ValueError, match="unknown parameters.*widht"):
+        build_equilibrium(name, {"widht": 0.1})
+
+
+def test_advertised_equilibrium_parameters_are_accepted_by_factories() -> None:
+    registry = default_equilibrium_registry()
+    metadata = {item.name: item for item in registry.metadata()}
+    for name, item in metadata.items():
+        assert build_equilibrium(name, item.parameters) is not None
+    harris_params = metadata["periodic_double_harris"].parameters
+    assert harris_params["perturbation_mode"] == [0, 1]
+    assert "perturbation_mode_x" not in harris_params
+    assert "perturbation_mode_y" not in harris_params
+
+
+def test_single_mode_refuses_a_mode_along_y() -> None:
+    with pytest.raises(ValueError, match="mode_y must be 0"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 2, 1]})
+    with pytest.raises(ValueError, match="mode must have 3 entries"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 0]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("single_mode_3d", {"mode": [1, 0.9, 1]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("single_mode_3d", {"mode": [1.5, 0, 1]})
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium("cp_alfven", {"mode": 1.5})
+
+
+def test_harris_perturbation_mode_checks_length_and_integers_even_at_zero_amplitude() -> None:
+    with pytest.raises(ValueError, match="perturbation_mode must have 2 entries"):
+        build_equilibrium(
+            "periodic_double_harris",
+            {"perturbation_amplitude": 0.0, "perturbation_mode": [0, 1, 2]},
+        )
+    with pytest.raises(ValueError, match="integer"):
+        build_equilibrium(
+            "periodic_double_harris",
+            {"perturbation_amplitude": 0.0, "perturbation_mode": [0, 1.5]},
+        )
+    with pytest.raises(ValueError, match="perturbation_mode must have 2 entries"):
+        PeriodicDoubleHarrisEquilibrium(perturbation_amplitude=0.0, perturbation_mode=(0, 1, 2))
