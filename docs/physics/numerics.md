@@ -289,9 +289,47 @@ The box length and the time step are parameters like any other. For the box,
 build the `CartesianGrid` inside the loss function. MHX cannot check the sign of
 a traced value, so keep both positive.
 
-`mhx.Simulation.run` itself is not differentiable. It wraps the core with
-timing, printing, and file output for convenience. Differentiable work calls
-the functional layer directly, as above.
+`jax.grad` also works through `mhx.Simulation(...).run()` and needs no option.
+`dt` and `t_end` cannot be traced, because they set the number of steps. A
+jitted function must return arrays, not the result object. Backward Euler
+needs double precision (`JAX_ENABLE_X64=1`).
+
+A traced run cannot raise or warn about a traced input. Check two fields of the
+result:
+
+- `valid` is false where a normal run would raise, and when backward Euler does
+  not converge. Discard the values and gradients of such a run.
+- `unstable_dt` is true when the time step was above the stability estimate.
+  Backward Euler and the compressible model have no estimate, and the 2D
+  estimate leaves out physics terms.
+
+In a batch, differentiate each member by itself. Then drop the invalid members
+and sum. The gradient of a sum over the batch can be NaN if one member is
+invalid.
+
+```python
+import mhx
+from mhx.physics.equilibria import OrszagTangEquilibrium
+
+
+def energy(resistivity, viscosity):
+    run = mhx.Simulation(
+        shape=(16, 16),
+        equilibrium=OrszagTangEquilibrium(),
+        resistivity=resistivity,
+        viscosity=viscosity,
+        dt=1e-2,
+        t_end=0.1,
+    ).run()
+    return run.diagnostics["final_total_energy"], run.valid
+
+
+per_member = jax.vmap(
+    jax.value_and_grad(energy, argnums=1, has_aux=True), in_axes=(0, None)
+)
+(energies, valid), gradients = jax.jit(per_member)(jnp.array([0.01, -0.01]), 0.02)
+gradient = jnp.where(valid, gradients, 0.0).sum()
+```
 
 ### Validate every gradient
 

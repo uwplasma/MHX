@@ -7,7 +7,7 @@ import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import jax
 import jax.numpy as jnp
@@ -15,9 +15,9 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
-from mhx._checks import is_known, require_nonnegative
+from mhx._checks import is_known, is_traced, nan_unless, require_nonnegative, to_host
 from mhx.config import DiagnosticsConfig, NumericsConfig, RunConfig
-from mhx.diagnostics import compute_reduced_mhd_diagnostics, trajectory_energies
+from mhx.diagnostics import compute_reduced_mhd_diagnostics, total_energy, trajectory_energies
 from mhx.diagnostics.reduced_mhd import check_resolved_mode
 from mhx.ensemble import EnsembleResult, component_record, run_ensemble
 from mhx.equations.reduced_mhd import (
@@ -40,7 +40,7 @@ from mhx.physics import (
     build_equilibrium,
     build_physics_terms,
 )
-from mhx.run_loop import require_finite_energy, run_chunks, stack_states
+from mhx.run_loop import require_finite_energy, run_chunks
 from mhx.state import ReducedMHDParams, ReducedMHDState, ReducedMHDTrajectory
 from mhx.time_integrators import advance_rk4, evolve_backward_euler
 
@@ -57,6 +57,12 @@ class SimulationResult:
 
     Use :meth:`print_summary`, :meth:`plot`, and :meth:`save` after a run.
     The full saved field history is available through :attr:`trajectory`.
+
+    ``valid`` is false when backward Euler did not converge. In a traced run it is also
+    false where a normal run would raise, and the fields and energies are then NaN.
+    ``unstable_dt`` is true when the time step was above the stability estimate. The
+    results can then be wrong. Backward Euler and the compressible model have no
+    estimate, and the 2D estimate leaves out physics terms.
     """
 
     trajectory: ReducedMHDTrajectory
@@ -68,6 +74,8 @@ class SimulationResult:
     compile_seconds: float
     run_seconds: float
     device_count: int
+    valid: bool | jax.Array = True
+    unstable_dt: bool | jax.Array = False
 
     @property
     def final_state(self) -> ReducedMHDState:
@@ -355,6 +363,11 @@ class Simulation:
 
     def _validate_time_settings(self) -> None:
         """Checks shared by the 2D and 3D paths."""
+        if is_traced((self.dt, self.t_end)):
+            raise TypeError(
+                "dt and t_end set the number of steps and cannot be traced. To "
+                "differentiate in dt, use the functions of mhx.time_integrators"
+            )
         if not len(self.lower) == len(self.upper) == len(self.shape):
             raise ValueError("lower, upper and shape must have the same length")
         for low, high in zip(self.lower, self.upper, strict=True):
@@ -367,14 +380,16 @@ class Simulation:
             # Compare known bounds on the host before subtraction so closed-over
             # JAX arrays inside jax.jit stay concrete; traced bounds stay differentiable.
             if lo_val is not None and hi_val is not None:
-                if not np.all(np.isfinite(hi_val - lo_val)):
-                    raise ValueError("lower and upper must be finite")
                 if np.any(hi_val <= lo_val):
                     raise ValueError("upper must exceed lower in every direction")
-        require_nonnegative(
-            (name, getattr(self, name))
-            for name in ("resistivity", "viscosity", "bulk_viscosity")
-        )
+                # The solver's own subtraction, in its data type, where it can overflow or round.
+                with jax.ensure_compile_time_eval(), np.errstate(over="ignore", invalid="ignore"):
+                    length = np.asarray(high - low)
+                if not np.all(np.isfinite(length)):
+                    raise ValueError("upper - lower must be finite")
+                if np.any(length <= 0.0):
+                    raise ValueError("upper - lower is not positive in the data type of the bounds")
+        require_nonnegative(self._dissipation_coefficients())
         if self.dt <= 0.0:
             raise ValueError("dt must be positive")
         if self.t_end <= 0.0:
@@ -419,6 +434,11 @@ class Simulation:
         Returns:
             A :class:`SimulationResult` with fields, diagnostics, and timings,
             or an :class:`mhx.simulation3d.MHD3DResult` for ``mhd3d`` runs.
+
+        The run works inside ``jax.grad`` and ``jax.jit``, for example with a traced
+        ``resistivity`` or ``upper``. It then prints nothing and its timings are NaN.
+        Return arrays from a jitted function, not the result object. A traced input
+        cannot raise or warn, so check ``valid`` and ``unstable_dt`` of the result.
         """
         if self.equations == "mhd3d":
             from mhx.simulation3d import run_mhd3d
@@ -448,13 +468,15 @@ class Simulation:
             viscosity=self.viscosity,
         )
         initial_state = self.equilibrium.initial_state(grid)
+        traced = is_traced((self, initial_state))
+        verbose = self.verbose and not traced
         effective_device_count = 1
         if self.device_count is not None:
             sharding_plan = make_spatial_sharding(self.shape, self.device_count)
             initial_state = shard_state(initial_state, sharding_plan)
             effective_device_count = sharding_plan.device_count
 
-        if self.verbose:
+        if verbose:
             self._print_setup(console, effective_device_count)
 
         def rhs(state: ReducedMHDState) -> ReducedMHDState:
@@ -511,7 +533,7 @@ class Simulation:
 
             carry = initial_state
 
-        if self.verbose:
+        if verbose:
             console.print("[cyan]Compile and run[/cyan] JAX program")
         chunks = run_chunks(
             advance,
@@ -521,10 +543,21 @@ class Simulation:
             steps=self.steps,
             save_every=self.save_every,
             stable_dt=self._stable_dt if self.integrator == "rk4" else None,
-            verbose=self.verbose,
+            verbose=verbose,
+            traced=traced,
         )
         compile_seconds, run_seconds = chunks.compile_seconds, chunks.run_seconds
-        trajectory = ReducedMHDTrajectory(times=chunks.times, states=stack_states(chunks.states))
+        trajectory = ReducedMHDTrajectory(times=chunks.times, states=chunks.states)
+        valid = chunks.finite & self._inputs_are_valid()
+        stats = chunks.extras
+        if self.integrator == "backward_euler":
+            converged = jnp.all(stats.converged & stats.linear_converged)
+            valid = valid & to_host(converged, bool)
+        if traced:
+            final_state = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
+            valid = valid & jnp.isfinite(total_energy(final_state, lengths=grid.lengths))
+            states, initial_state = nan_unless(valid, (trajectory.states, initial_state))
+            trajectory = trajectory._replace(states=states)
         diagnostics = compute_reduced_mhd_diagnostics(
             trajectory,
             initial_state=initial_state,
@@ -541,16 +574,21 @@ class Simulation:
         if chunks.dt_warning:
             diagnostics["time_step_warning"] = chunks.dt_warning
         if self.integrator == "backward_euler":
-            stats = jax.tree.map(lambda *leaves: np.concatenate(leaves), *chunks.extras)
             diagnostics.update(
                 {
-                    "implicit_converged": bool(np.all(stats.converged)),
-                    "implicit_linear_converged": bool(np.all(stats.linear_converged)),
-                    "implicit_nonlinear_iterations": int(np.sum(stats.nonlinear_iterations)),
-                    "implicit_linear_iterations": int(np.sum(stats.linear_iterations)),
+                    "implicit_converged": to_host(jnp.all(stats.converged), bool),
+                    "implicit_linear_converged": to_host(
+                        jnp.all(stats.linear_converged), bool
+                    ),
+                    "implicit_nonlinear_iterations": to_host(
+                        jnp.sum(stats.nonlinear_iterations), int
+                    ),
+                    "implicit_linear_iterations": to_host(
+                        jnp.sum(stats.linear_iterations), int
+                    ),
                 }
             )
-            if not (
+            if not traced and not (
                 diagnostics["implicit_converged"] and diagnostics["implicit_linear_converged"]
             ):
                 warnings.warn(
@@ -576,22 +614,48 @@ class Simulation:
             compile_seconds=compile_seconds,
             run_seconds=run_seconds,
             device_count=effective_device_count,
+            valid=valid,
+            unstable_dt=chunks.unstable_dt,
         )
-        if self.verbose:
+        if verbose:
             console.print(
                 f"[green]Done[/green] {self.steps} steps in {run_seconds:.3f} s "
                 f"after {compile_seconds:.3f} s compilation"
             )
         return result
 
-    def _diffusive_dt(self) -> float:
+    def _dissipation_coefficients(self) -> list[tuple[str, Any]]:
+        """Names and values of the coefficients that must be finite and not negative."""
+        names = ("resistivity", "viscosity", "bulk_viscosity")
+        named = [(name, getattr(self, name)) for name in names]
+        for term in self.terms:
+            for name in getattr(term, "dissipation_coefficients", ()):
+                named.append((f"{type(term).__name__}.{name}", getattr(term, name)))
+        return named
+
+    def _inputs_are_valid(self) -> bool | jax.Array:
+        """Whether the box and every dissipation coefficient are finite and in range.
+
+        Known values were checked before. This finds bad traced ones.
+        """
+        valid = True
+        # One axis at a time, because an array of all bounds would round them to one type.
+        # An unsigned length can wrap, so the bounds are compared too.
+        for low, high in zip(self.lower, self.upper, strict=True):
+            length = high - low
+            valid = valid & jnp.all((high > low) & jnp.isfinite(length) & (length > 0.0))
+        for _, value in self._dissipation_coefficients():
+            valid = valid & jnp.all(jnp.isfinite(value) & (jnp.asarray(value) >= 0.0))
+        return to_host(valid, bool)
+
+    def _diffusive_dt(self) -> float | jax.Array:
         """Largest stable RK4 step for diffusion of the shortest grid wave."""
         k_squared = sum(
             (2.0 * math.pi * (points // 2) / (upper - lower)) ** 2
             for points, lower, upper in zip(self.shape, self.lower, self.upper, strict=True)
         )
-        rate = max(self.resistivity, self.viscosity) * k_squared
-        return RK4_REAL_LIMIT / rate if rate > 0.0 else math.inf
+        rate = jnp.maximum(self.resistivity, self.viscosity) * k_squared
+        return to_host(jnp.where(rate > 0.0, RK4_REAL_LIMIT / rate, jnp.inf))
 
     def _stable_dt(self, state: ReducedMHDState) -> jax.Array:
         """Estimate the largest stable RK4 step for waves and diffusion.

@@ -22,7 +22,12 @@ PHYSICS_ENTRY_POINT_GROUP = "mhx.physics"
 
 
 class PhysicsTerm(Protocol):
-    """Stable v1 protocol for reduced-MHD RHS extension terms."""
+    """Stable v1 protocol for reduced-MHD RHS extension terms.
+
+    A term can name its damping coefficients in a class attribute
+    ``dissipation_coefficients``. A negative one then raises, or makes a traced run
+    invalid. Without the attribute they are not checked.
+    """
 
     name: ClassVar[str]
     api_version: ClassVar[str]
@@ -58,6 +63,7 @@ class HyperResistivityTerm:
     name: ClassVar[str] = "hyper_resistivity"
     api_version: ClassVar[str] = PHYSICS_API_VERSION
     description: ClassVar[str] = "Adds fourth-order hyper-resistive/hyper-viscous damping."
+    dissipation_coefficients: ClassVar[tuple[str, ...]] = ("eta4", "nu4")
 
     def rhs_addition(
         self,
@@ -84,6 +90,7 @@ class VorticityDragTerm:
     name: ClassVar[str] = "vorticity_drag"
     api_version: ClassVar[str] = PHYSICS_API_VERSION
     description: ClassVar[str] = "Adds linear damping to the vorticity equation."
+    dissipation_coefficients: ClassVar[tuple[str, ...]] = ("rate",)
 
     def rhs_addition(
         self,
@@ -111,6 +118,7 @@ class ElectronPressureTensorTerm:
     description: ClassVar[str] = (
         "Adds an anisotropic electron-pressure-tensor closure to the flux equation."
     )
+    dissipation_coefficients: ClassVar[tuple[str, ...]] = ("chi_x", "chi_y")
 
     def rhs_addition(
         self,
