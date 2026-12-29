@@ -431,7 +431,7 @@ def test_checked_strong_scaling_measurements_are_finite_and_faster() -> None:
         assert np.allclose(speedup, times[0] / times)
         assert speedup[-1] > 1.5
 
-    assert (ROOT / "docs" / "_static" / "readme" / "strong_scaling.png").is_file()
+    assert (ROOT / "docs" / "_static" / "readme" / "strong_scaling.webp").is_file()
 
 
 def test_records_name_the_box_the_terms_and_every_equilibrium(tmp_path) -> None:
