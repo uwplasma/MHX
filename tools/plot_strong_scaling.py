@@ -39,6 +39,6 @@ for axis, data in zip(axes, datasets, strict=True):
 
 figure.suptitle("MHX reconnection-ensemble strong scaling")
 OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-figure.savefig(OUTPUT, dpi=180)
+figure.savefig(OUTPUT, dpi=180, pil_kwargs={"lossless": True})
 plt.close(figure)
 print(OUTPUT)

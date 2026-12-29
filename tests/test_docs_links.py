@@ -133,3 +133,63 @@ def test_validation_pages_keep_their_gates() -> None:
         text = (DOCS / "validation" / page).read_text(encoding="utf-8")
         for heading in headings:
             assert heading in text, f"validation/{page} lost {heading!r}"
+
+
+def test_validation_media_publish_converts_png_to_lossless_webp_and_keeps_gif(
+    tmp_path: Path,
+) -> None:
+    import ast
+    import shutil
+
+    from PIL import Image
+
+    script = ROOT / "examples" / "make_validation_media.py"
+    tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+    publish_node = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "publish"
+    )
+    ns: dict[str, object] = {
+        "Path": Path,
+        "shutil": shutil,
+        "Image": Image,
+        "RUN_ROOT": tmp_path / "runs",
+    }
+    exec(
+        compile(ast.Module(body=[publish_node], type_ignores=[]), str(script), "exec"),
+        ns,
+    )
+    publish = ns["publish"]
+
+    fig_dir = tmp_path / "runs" / "resistive_decay" / "figures"
+    fig_dir.mkdir(parents=True)
+    src_png = fig_dir / "decay_relative_error.png"
+    src_gif = fig_dir / "sample.gif"
+    src_img = Image.new("RGBA", (8, 6), (12, 134, 210, 255))
+    src_img.putpixel((3, 2), (240, 50, 10, 180))
+    src_img.save(src_png, format="PNG")
+    gif_bytes = b"GIF89a-dummy-animation"
+    src_gif.write_bytes(gif_bytes)
+
+    docs_dir = tmp_path / "docs_out"
+    docs_dir.mkdir()
+    stale_webp = docs_dir / "decay_relative_error.webp"
+    Image.new("RGBA", (8, 6), (0, 0, 0, 255)).save(
+        stale_webp, format="WEBP", lossless=True
+    )
+
+    publish("resistive_decay", docs_dir, "decay_relative_error.png", "sample.gif")
+
+    assert src_png.is_file()
+    assert not (docs_dir / "decay_relative_error.png").exists()
+    assert stale_webp.is_file()
+    with Image.open(stale_webp) as out_img:
+        assert list(out_img.convert("RGBA").getdata()) == list(src_img.getdata())
+    assert (docs_dir / "sample.gif").read_bytes() == gif_bytes
+
+
+def test_plot_strong_scaling_uses_lossless_webp() -> None:
+    text = (ROOT / "tools" / "plot_strong_scaling.py").read_text(encoding="utf-8")
+    assert "strong_scaling.webp" in text
+    assert "pil_kwargs={\"lossless\": True}" in text
