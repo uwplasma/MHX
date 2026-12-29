@@ -380,6 +380,7 @@ def test_invalid_members_of_a_batch_leave_the_others_unchanged() -> None:
     assert float(energy[0]) == pytest.approx(float(expected), rel=1.0e-14)
     assert float(own[0]) == pytest.approx(float(slopes[0]), rel=1.0e-12)
     assert float(slopes[1]) != 0.0
+    assert float(shared[0]) == pytest.approx(float(slopes[1]), rel=1.0e-9)
     total = jnp.where(valid, energy, 0.0).sum()
     assert float(total) == pytest.approx(float(expected + last), rel=1.0e-13)
     total = jnp.where(valid, shared, 0.0).sum()
