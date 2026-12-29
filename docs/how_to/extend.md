@@ -64,6 +64,10 @@ The returned `ReducedMHDState` is added to the base reduced-MHD RHS. Terms must
 not mutate inputs. They should be JAX-compatible and should avoid hidden global
 state.
 
+A term can name its damping coefficients in a class attribute, for example
+`dissipation_coefficients = ("eta4", "nu4")`. `mhx.Simulation` then refuses
+negative values. Without the attribute they are not checked.
+
 ## Local plugin modules
 
 Users can now load local extension modules directly from TOML. A physics plugin

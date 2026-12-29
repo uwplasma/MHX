@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 from jaxtyping import Array
 
+from mhx._checks import is_traced, to_host
 from mhx.numerics.spectral import parseval_weight, spectral_wavenumbers
 from mhx.state import ReducedMHDState, ReducedMHDTrajectory
 
@@ -447,10 +448,12 @@ def _energy_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
     final = jax.tree.map(lambda leaf: leaf[-1:], context.trajectory)
     energies = trajectory_energies(final, lengths=context.lengths)
     return {
-        "initial_total_energy": float(total_energy(context.initial_state, lengths=context.lengths)),
-        "final_total_energy": float(energies["total"][-1]),
-        "final_magnetic_energy": float(energies["magnetic"][-1]),
-        "final_kinetic_energy": float(energies["kinetic"][-1]),
+        "initial_total_energy": to_host(
+            total_energy(context.initial_state, lengths=context.lengths)
+        ),
+        "final_total_energy": to_host(energies["total"][-1]),
+        "final_magnetic_energy": to_host(energies["magnetic"][-1]),
+        "final_kinetic_energy": to_host(energies["kinetic"][-1]),
     }
 
 
@@ -462,20 +465,23 @@ def _mode_growth_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         window=context.fit_time_window,
     )
     gamma_fit = (
-        float(fit_exponential_growth(fit_times, fit_amplitudes))
+        to_host(fit_exponential_growth(fit_times, fit_amplitudes))
         if fit_times.shape[0] > 1
-        else None
+        else math.nan
     )
-    if gamma_fit is not None and not math.isfinite(gamma_fit):
+    # Without a fit the rate is None. A traced run returns NaN, which has a fixed type.
+    if not is_traced(amplitudes) and not math.isfinite(gamma_fit):
         gamma_fit = None
     return {
         "diagnostic_mode": list(context.mode),
         "fit_time_window": (
             None if context.fit_time_window is None else list(context.fit_time_window)
         ),
-        "fit_sample_count": float(jnp.sum(fit_amplitudes > 0.0)),
-        "initial_mode_amplitude": float(mode_amplitude(context.initial_state, mode=context.mode)),
-        "final_mode_amplitude": float(amplitudes[-1]),
+        "fit_sample_count": to_host(jnp.sum(fit_amplitudes > 0.0)),
+        "initial_mode_amplitude": to_host(
+            mode_amplitude(context.initial_state, mode=context.mode)
+        ),
+        "final_mode_amplitude": to_host(amplitudes[-1]),
         "gamma_fit": gamma_fit,
     }
 
@@ -486,7 +492,7 @@ def _divergence_error_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
         omega=context.trajectory.states.omega[-1],
     )
     return {
-        "final_magnetic_divergence_linf": float(
+        "final_magnetic_divergence_linf": to_host(
             magnetic_divergence_linf(final_state, lengths=context.lengths)
         )
     }

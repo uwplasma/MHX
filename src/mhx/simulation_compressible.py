@@ -11,6 +11,7 @@ import numpy as np
 from rich.console import Console
 from rich.table import Table
 
+from mhx._checks import is_traced, nan_unless, to_host
 from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.equations.compressible import (
@@ -19,7 +20,7 @@ from mhx.equations.compressible import (
     compressible_nonlinear,
 )
 from mhx.numerics.spectral.pfft import shard_spectral
-from mhx.run_loop import run_chunks, stack_states
+from mhx.run_loop import run_chunks
 from mhx.simulation3d import resolved_initial_fields, slab_mesh
 from mhx.state.mhd3d import MHD3DTrajectory
 from mhx.time_integrators.low_storage import evolve_if_rk3
@@ -27,7 +28,11 @@ from mhx.time_integrators.low_storage import evolve_if_rk3
 
 @dataclass(frozen=True)
 class CompressibleResult:
-    """Trajectory, diagnostics, and timings from a compressible run."""
+    """Trajectory, diagnostics, and timings from a compressible run.
+
+    ``valid`` is as in :class:`mhx.simulation.SimulationResult`. ``unstable_dt`` is
+    always false, because this model has no stability estimate.
+    """
 
     trajectory: MHD3DTrajectory
     shape: tuple[int, int, int]
@@ -38,6 +43,8 @@ class CompressibleResult:
     run_seconds: float
     device_count: int
     lengths: tuple[float, float, float] = (2.0 * np.pi,) * 3
+    valid: bool | jax.Array = True
+    unstable_dt: bool | jax.Array = False
 
     @property
     def final_state(self) -> CompressibleState:
@@ -249,6 +256,7 @@ def run_compressible(simulation) -> CompressibleResult:
         state = jax.tree.map(lambda leaf: leaf[-1], saved.states)
         return state, state, None
 
+    traced = is_traced((simulation, state0))
     chunks = run_chunks(
         advance,
         state0,
@@ -257,17 +265,21 @@ def run_compressible(simulation) -> CompressibleResult:
         steps=simulation.steps,
         save_every=simulation.save_every,
         verbose=simulation.verbose,
+        traced=traced,
     )
-    trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
+    trajectory = MHD3DTrajectory(times=chunks.times, states=chunks.states)
+    valid = chunks.finite & simulation._inputs_are_valid()
+    if traced:
+        trajectory = trajectory._replace(states=nan_unless(valid, trajectory.states))
 
     final = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
     lnrho = mhd3d.to_physical(final.lnrho_hat[None], shape=shape, mesh=mesh)[0]
     diagnostics: dict[str, object] = {
-        "final_density_relative_spread": float(jnp.std(jnp.exp(lnrho))),
-        "final_magnetic_divergence_linf": float(
+        "final_density_relative_spread": to_host(jnp.std(jnp.exp(lnrho))),
+        "final_magnetic_divergence_linf": to_host(
             mhd3d.divergence_linf(final.b_hat, k, shape=shape)
         ),
-        "final_velocity_max": float(
+        "final_velocity_max": to_host(
             jnp.max(
                 jnp.abs(mhd3d.to_physical(final.u_hat, shape=shape, mesh=mesh))
             )
@@ -277,13 +289,13 @@ def run_compressible(simulation) -> CompressibleResult:
     config = {
         "equations": "compressible",
         "shape": list(shape),
-        "lower": [float(bound) for bound in simulation.lower],
-        "upper": [float(bound) for bound in simulation.upper],
-        "guide_field": [float(part) for part in simulation.guide_field],
-        "sound_speed": float(simulation.sound_speed),
-        "viscosity": float(simulation.viscosity),
-        "bulk_viscosity": float(simulation.bulk_viscosity),
-        "resistivity": float(simulation.resistivity),
+        "lower": [to_host(bound) for bound in simulation.lower],
+        "upper": [to_host(bound) for bound in simulation.upper],
+        "guide_field": [to_host(part) for part in simulation.guide_field],
+        "sound_speed": to_host(simulation.sound_speed),
+        "viscosity": to_host(simulation.viscosity),
+        "bulk_viscosity": to_host(simulation.bulk_viscosity),
+        "resistivity": to_host(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
         "save_every": int(simulation.save_every),
@@ -301,4 +313,6 @@ def run_compressible(simulation) -> CompressibleResult:
         run_seconds=chunks.run_seconds,
         device_count=device_count,
         lengths=lengths,
+        valid=valid,
+        unstable_dt=chunks.unstable_dt,
     )

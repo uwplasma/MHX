@@ -15,10 +15,11 @@ from jaxtyping import Array
 from rich.console import Console
 from rich.table import Table
 
+from mhx._checks import is_traced, nan_unless, to_host
 from mhx.ensemble import component_record
 from mhx.equations import mhd3d
 from mhx.numerics.spectral.pfft import shard_spectral
-from mhx.run_loop import require_finite_energy, run_chunks, stack_states
+from mhx.run_loop import require_finite_energy, run_chunks
 from mhx.state.mhd3d import MHD3DParams, MHD3DState, MHD3DTrajectory
 from mhx.time_integrators.exponential import evolve_etdrk4
 from mhx.time_integrators.low_storage import evolve_if_rk3
@@ -34,7 +35,10 @@ class Equilibrium3D(Protocol):
 
 @dataclass(frozen=True)
 class MHD3DResult:
-    """Trajectory, diagnostics, and timings from one 3D simulation."""
+    """Trajectory, diagnostics, and timings from one 3D simulation.
+
+    ``valid`` and ``unstable_dt`` are as in :class:`mhx.simulation.SimulationResult`.
+    """
 
     trajectory: MHD3DTrajectory
     shape: tuple[int, int, int]
@@ -45,6 +49,8 @@ class MHD3DResult:
     run_seconds: float
     device_count: int
     lengths: tuple[float, float, float] = (2.0 * np.pi,) * 3
+    valid: bool | Array = True
+    unstable_dt: bool | Array = False
 
     @property
     def final_state(self) -> MHD3DState:
@@ -308,6 +314,7 @@ def run_mhd3d(simulation) -> MHD3DResult:
         ).max()
         return stability / rate
 
+    traced = is_traced((simulation, state0))
     chunks = run_chunks(
         advance,
         state0,
@@ -317,22 +324,29 @@ def run_mhd3d(simulation) -> MHD3DResult:
         save_every=simulation.save_every,
         stable_dt=stable_dt,
         verbose=simulation.verbose,
+        traced=traced,
     )
-    trajectory = MHD3DTrajectory(times=chunks.times, states=stack_states(chunks.states))
+    trajectory = MHD3DTrajectory(times=chunks.times, states=chunks.states)
+    valid = chunks.finite & simulation._inputs_are_valid()
+    if traced:
+        final_state = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
+        valid = valid & jnp.isfinite(mhd3d.energies(final_state, shape=shape)["total"])
+        states, state0 = nan_unless(valid, (trajectory.states, state0))
+        trajectory = trajectory._replace(states=states)
 
     initial_energy = mhd3d.energies(state0, shape=shape)
     final_state = jax.tree.map(lambda leaf: leaf[-1], trajectory.states)
     final_energy = mhd3d.energies(final_state, shape=shape)
     diagnostics: dict[str, object] = {
-        "initial_total_energy": float(initial_energy["total"]),
-        "final_total_energy": float(final_energy["total"]),
-        "final_kinetic_energy": float(final_energy["kinetic"]),
-        "final_magnetic_energy": float(final_energy["magnetic"]),
-        "final_cross_helicity": float(final_energy["cross_helicity"]),
-        "final_magnetic_divergence_linf": float(
+        "initial_total_energy": to_host(initial_energy["total"]),
+        "final_total_energy": to_host(final_energy["total"]),
+        "final_kinetic_energy": to_host(final_energy["kinetic"]),
+        "final_magnetic_energy": to_host(final_energy["magnetic"]),
+        "final_cross_helicity": to_host(final_energy["cross_helicity"]),
+        "final_magnetic_divergence_linf": to_host(
             mhd3d.divergence_linf(final_state.b_hat, k, shape=shape)
         ),
-        "final_velocity_divergence_linf": float(
+        "final_velocity_divergence_linf": to_host(
             mhd3d.divergence_linf(final_state.v_hat, k, shape=shape)
         ),
     }
@@ -343,13 +357,13 @@ def run_mhd3d(simulation) -> MHD3DResult:
     config = {
         "equations": "mhd3d",
         "shape": list(shape),
-        "lower": [float(bound) for bound in simulation.lower],
-        "upper": [float(bound) for bound in simulation.upper],
-        "guide_field": [float(part) for part in simulation.guide_field],
+        "lower": [to_host(bound) for bound in simulation.lower],
+        "upper": [to_host(bound) for bound in simulation.upper],
+        "guide_field": [to_host(part) for part in simulation.guide_field],
         "dissipation_order": int(simulation.dissipation_order),
         "forced": simulation.forcing is not None,
-        "viscosity": float(simulation.viscosity),
-        "resistivity": float(simulation.resistivity),
+        "viscosity": to_host(simulation.viscosity),
+        "resistivity": to_host(simulation.resistivity),
         "dt": float(simulation.dt),
         "t_end": float(simulation.t_end),
         "save_every": int(simulation.save_every),
@@ -367,4 +381,6 @@ def run_mhd3d(simulation) -> MHD3DResult:
         run_seconds=chunks.run_seconds,
         device_count=device_count,
         lengths=lengths,
+        valid=valid,
+        unstable_dt=chunks.unstable_dt,
     )
