@@ -201,13 +201,24 @@ def test_make_validation_media_copies_figures(tmp_path, monkeypatch):
     ]
     calls: list[tuple[str, dict]] = []
 
+    import io
+
+    from PIL import Image
+
+    src_img = Image.new("RGBA", (4, 3), (12, 134, 210, 255))
+    src_img.putpixel((2, 1), (240, 50, 10, 180))
+    png_buf = io.BytesIO()
+    src_img.save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+
     def make_fake(name):
         def fake(run_dir, **kwargs):
             calls.append((name, kwargs))
             figures = Path(run_dir) / "figures"
             figures.mkdir(parents=True, exist_ok=True)
             for fig in figure_names:
-                (figures / fig).write_bytes(b"x")
+                data = png_bytes if fig.endswith(".png") else b"x"
+                (figures / fig).write_bytes(data)
 
         return fake
 
@@ -217,6 +228,13 @@ def test_make_validation_media_copies_figures(tmp_path, monkeypatch):
 
     runs = tmp_path / "runs"
     docs = tmp_path / "docs"
+    stale_dir = docs / "exact_decay"
+    stale_dir.mkdir(parents=True)
+    stale_webp = stale_dir / "decay_relative_error.webp"
+    Image.new("RGBA", (4, 3), (0, 0, 0, 255)).save(
+        stale_webp, format="WEBP", lossless=True
+    )
+
     run_example(
         EXAMPLES / "make_validation_media.py",
         tmp_path,
@@ -224,12 +242,18 @@ def test_make_validation_media_copies_figures(tmp_path, monkeypatch):
         monkeypatch=monkeypatch,
     )
     _nonempty(
-        docs / "exact_decay" / "decay_energy.png",
-        docs / "arnoldi" / "arnoldi_ritz_values.png",
+        docs / "exact_decay" / "decay_energy.webp",
+        stale_webp,
+        docs / "arnoldi" / "arnoldi_ritz_values.webp",
         docs / "periodic_double_harris_seeded_long_run" / "figures"
         / "periodic_double_harris_flux.gif",
-        docs / "power_iteration" / "power_iteration_history.png",
+        docs / "power_iteration" / "power_iteration_history.webp",
     )
+    assert not (stale_dir / "decay_relative_error.png").exists()
+    with Image.open(stale_webp) as out_img:
+        out_rgba = out_img.convert("RGBA")
+        assert out_rgba.size == src_img.size
+        assert out_rgba.tobytes() == src_img.tobytes()
     names = [name for name, _ in calls]
     assert "write_periodic_double_harris_seeded_long_run_validation" in names
     assert len(names) == 22
