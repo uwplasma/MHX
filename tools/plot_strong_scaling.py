@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).parents[1]
 DATA_DIR = ROOT / "docs" / "_static" / "performance"
-OUTPUT = ROOT / "docs" / "_static" / "readme" / "strong_scaling.png"
+OUTPUT = ROOT / "docs" / "_static" / "readme" / "strong_scaling.webp"
 
 datasets = [
     json.loads(
