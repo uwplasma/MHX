@@ -1984,6 +1984,13 @@ def plot_parameter_scan(
     return path
 
 
+_PROBE_CHANNEL_LABELS: dict[int, tuple[str, str]] = {
+    0: ("psi", "Magnetic-flux probe time series"),
+    1: ("j_z", "Current-density probe time series"),
+    2: ("eta * j", "Resistive-field probe time series"),
+}
+
+
 def plot_probe_time_series(
     times: np.ndarray,
     probes_obs: np.ndarray,
@@ -1993,9 +2000,17 @@ def plot_probe_time_series(
     path: str | Path,
     *,
     channel: int = 1,
+    channel_label: str | None = None,
+    title: str | None = None,
 ) -> Path:
     """Plot 2x2 probe time-series comparison (target, uniform, optimized)."""
     import matplotlib.pyplot as plt
+
+    default_label, default_title = _PROBE_CHANNEL_LABELS.get(
+        channel, (f"channel {channel}", f"Probe channel {channel} time series")
+    )
+    label = default_label if channel_label is None else channel_label
+    suptitle = default_title if title is None else title
 
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2004,10 +2019,11 @@ def plot_probe_time_series(
         axis.plot(times, probes_obs[:, probe, channel], "ko", ms=4, label="target (obs)")
         axis.plot(times, probes_uniform[:, probe, channel], "b--", label="uniform eta")
         axis.plot(times, probes_opt[:, probe, channel], "r-", label="optimized eta")
-        axis.set_title(f"j_z at probe {probe}")
+        axis.set_title(f"{label} at probe {probe}")
         axis.set_xlabel("t")
+        axis.set_ylabel(label)
         axis.legend(frameon=False, fontsize="small")
-    fig.suptitle("Current-density probe time series")
+    fig.suptitle(suptitle)
     fig.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     return output_path
@@ -2026,15 +2042,30 @@ def plot_field_pair(
     cmap: str = "viridis",
     colorbar_label: str = "",
 ) -> Path:
-    """Plot two 2D fields side by side with a shared colour bar."""
+    """Plot two 2D fields side by side with a shared colour bar and common limits."""
     import matplotlib.pyplot as plt
+
+    left_arr = np.asarray(left, dtype=float)
+    right_arr = np.asarray(right, dtype=float)
+    if vmin is None or vmax is None:
+        finite = np.concatenate(
+            [left_arr[np.isfinite(left_arr)], right_arr[np.isfinite(right_arr)]]
+        )
+        if finite.size == 0:
+            raise ValueError("left and right contain no finite values")
+        if vmin is None:
+            vmin = float(np.min(finite))
+        if vmax is None:
+            vmax = float(np.max(finite))
 
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), constrained_layout=True)
-    axes[0].imshow(left.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent)
+    axes[0].imshow(left_arr.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent)
     axes[0].set_title(left_title)
-    im = axes[1].imshow(right.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent)
+    im = axes[1].imshow(
+        right_arr.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent
+    )
     axes[1].set_title(right_title)
     fig.colorbar(im, ax=axes, shrink=0.85, label=colorbar_label)
     fig.savefig(output_path, dpi=150, bbox_inches="tight")

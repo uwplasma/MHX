@@ -208,3 +208,108 @@ def test_orszag_tang_and_shared_plotting_helpers(tmp_path: Path, capsys) -> None
     )
     for artifact in (scan_png, loss_png, probes_png, pair_png, comp_gif, vort_gif):
         assert artifact.stat().st_size > 0
+
+
+def test_plot_field_pair_shares_common_norm_across_unequal_ranges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import matplotlib.pyplot as plt
+
+    left = np.linspace(0.0, 1.0, 16).reshape(4, 4)
+    right = np.linspace(0.0, 100.0, 16).reshape(4, 4)
+    captured: list = []
+    real_close = plt.close
+
+    def capture_close(fig=None):
+        if fig is not None:
+            captured.append(fig)
+
+    monkeypatch.setattr(plt, "close", capture_close)
+    try:
+        out = plot_field_pair(
+            left,
+            right,
+            left_title="unit",
+            right_title="scaled",
+            extent=(0.0, 1.0, 0.0, 1.0),
+            path=tmp_path / "unequal_pair.png",
+        )
+        assert out.stat().st_size > 0
+        fig = captured[-1]
+        img_left = fig.axes[0].images[0]
+        img_right = fig.axes[1].images[0]
+        assert img_left.norm.vmin == pytest.approx(0.0)
+        assert img_left.norm.vmax == pytest.approx(100.0)
+        assert img_right.norm.vmin == pytest.approx(0.0)
+        assert img_right.norm.vmax == pytest.approx(100.0)
+    finally:
+        for fig in captured:
+            real_close(fig)
+
+
+@pytest.mark.parametrize(
+    ("channel", "expected_label", "expected_suptitle"),
+    [
+        (0, "psi", "Magnetic-flux probe time series"),
+        (1, "j_z", "Current-density probe time series"),
+        (2, "eta * j", "Resistive-field probe time series"),
+    ],
+)
+def test_plot_probe_time_series_labels_channels_accurately(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    channel: int,
+    expected_label: str,
+    expected_suptitle: str,
+) -> None:
+    import matplotlib.pyplot as plt
+
+    probes = np.zeros((4, 6, 3))
+    captured: list = []
+    real_close = plt.close
+
+    def capture_close(fig=None):
+        if fig is not None:
+            captured.append(fig)
+
+    monkeypatch.setattr(plt, "close", capture_close)
+    try:
+        out = plot_probe_time_series(
+            np.arange(4.0),
+            probes,
+            probes,
+            probes,
+            [0, 1, 2, 3],
+            tmp_path / f"probes_ch{channel}.png",
+            channel=channel,
+        )
+        assert out.stat().st_size > 0
+        fig = captured[-1]
+        assert fig.axes[0].get_title() == f"{expected_label} at probe 0"
+        assert fig.axes[0].get_ylabel() == expected_label
+        assert fig._suptitle is not None
+        assert fig._suptitle.get_text() == expected_suptitle
+    finally:
+        for fig in captured:
+            real_close(fig)
+
+
+def test_shifted_grid_probe_grid_and_periodic_sampler() -> None:
+    grid = CartesianGrid.from_mesh_config(
+        MeshConfig(shape=(4, 4), lower=(-1.0, -1.0), upper=(1.0, 1.0))
+    )
+    probes = make_full_probe_grid(grid, n=4)
+    assert float(jnp.min(probes)) > -1.0
+    assert float(jnp.max(probes)) < 1.0
+    assert float(jnp.mean(probes[:, 0])) == pytest.approx(0.0, abs=1.0e-12)
+    assert float(jnp.mean(probes[:, 1])) == pytest.approx(0.0, abs=1.0e-12)
+
+    field = jnp.arange(16, dtype=jnp.float64).reshape(4, 4)
+    sampled = bilinear_sample_periodic(
+        field,
+        jnp.asarray([[-0.75, -0.75]]),
+        grid.lengths,
+        lower=grid.lower,
+    )
+    assert float(sampled[0]) == pytest.approx(float(field[0, 0]))
+    assert float(field[0, 0]) != float(field[2, 2])

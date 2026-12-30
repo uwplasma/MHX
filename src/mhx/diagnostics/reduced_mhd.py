@@ -504,12 +504,15 @@ def _iter_states(states: ReducedMHDState):
 
 
 def bilinear_sample_periodic(
-    field: jnp.ndarray, points: jnp.ndarray, lengths: tuple[float, float]
+    field: jnp.ndarray,
+    points: jnp.ndarray,
+    lengths: tuple[float, float],
+    lower: tuple[float, float] = (0.0, 0.0),
 ) -> jnp.ndarray:
     """Bilinearly interpolate a 2D periodic ``field`` at ``points`` (differentiable in JAX)."""
     nx, ny = field.shape
-    fx = points[:, 0] / lengths[0] * nx - 0.5
-    fy = points[:, 1] / lengths[1] * ny - 0.5
+    fx = (points[:, 0] - lower[0]) / lengths[0] * nx - 0.5
+    fy = (points[:, 1] - lower[1]) / lengths[1] * ny - 0.5
     x0 = jnp.floor(fx).astype(jnp.int32)
     y0 = jnp.floor(fy).astype(jnp.int32)
     x1 = x0 + 1
@@ -541,10 +544,12 @@ def make_probe_grid(
 
 def make_full_probe_grid(grid: Any, n: int = 10) -> jnp.ndarray:
     """Return an ``n x n`` probe grid spanning most of the periodic box."""
+    lower_x, lower_y = grid.lower
     fraction = jnp.linspace(0.08, 0.92, n)
     ox, oy = jnp.meshgrid(fraction, fraction, indexing="ij")
     return jnp.stack(
-        [ox.ravel() * grid.lengths[0], oy.ravel() * grid.lengths[1]], axis=-1
+        [lower_x + ox.ravel() * grid.lengths[0], lower_y + oy.ravel() * grid.lengths[1]],
+        axis=-1,
     )
 
 

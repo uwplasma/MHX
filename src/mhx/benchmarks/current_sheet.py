@@ -3606,6 +3606,8 @@ def simulate_field_eta_observables(
     probe_xy: jnp.ndarray,
     psi0: jnp.ndarray,
     omega0: jnp.ndarray,
+    *,
+    lower: tuple[float, float] = (0.0, 0.0),
 ) -> jnp.ndarray:
     """Return probe readings ``(num_obs + 1, K, 3)`` with channels ``[psi, j, eta*j]``."""
     from functools import partial
@@ -3616,9 +3618,13 @@ def simulate_field_eta_observables(
         eta_field, viscosity, lengths, dt, steps_per_obs, num_obs, psi0, omega0
     )
     j_stack = jax.vmap(partial(current_density, lengths=lengths))(psi_stack)
-    psi_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths))(psi_stack)
-    j_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths))(j_stack)
-    eta_probes = bilinear_sample_periodic(eta_field, probe_xy, lengths)
+    psi_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths, lower=lower))(
+        psi_stack
+    )
+    j_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths, lower=lower))(
+        j_stack
+    )
+    eta_probes = bilinear_sample_periodic(eta_field, probe_xy, lengths, lower=lower)
     eta_j_probes = eta_probes[None, :] * j_probes
     return jnp.stack([psi_probes, j_probes, eta_j_probes], axis=-1)
 
