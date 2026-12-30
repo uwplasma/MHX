@@ -19,7 +19,7 @@ MHD turbulence, and dynamos. The capability matrix:
 | Compressible MHD, subsonic smooth | available, thin box | available |
 | Shocks and supersonic flows | out of scope | out of scope |
 
-![Many-plasmoid Double-Harris chain: magnetic flux with flux contours](docs/_static/readme/double_harris_reconnection.gif)
+![Many-plasmoid Double-Harris chain: magnetic flux with flux contours](docs/_static/readme/double_harris_reconnection.webp)
 
 ## First run
 
@@ -98,7 +98,7 @@ run it from the repository root.
 
 | Reconnection | Turbulence | Orszag--Tang |
 | --- | --- | --- |
-| ![Double-Harris current sheet](docs/_static/readme/double_harris_current_sheet.gif) | ![Decaying reduced-MHD turbulence](docs/_static/readme/decaying_mhd_turbulence_current.gif) | ![Orszag-Tang current density](docs/_static/readme/orszag_tang_current.gif) |
+| ![Double-Harris current sheet](docs/_static/readme/double_harris_current_sheet.webp) | ![Decaying reduced-MHD turbulence](docs/_static/readme/decaying_mhd_turbulence_current.webp) | ![Orszag-Tang current density](docs/_static/readme/orszag_tang_current.webp) |
 
 These images show bounded validation runs. The
 [gallery](https://mhx.readthedocs.io/en/latest/gallery.html) plays them as
@@ -157,7 +157,7 @@ python examples/gallery/04_cpu_parallel.py
 JAX_PLATFORM_NAME=gpu python examples/gallery/05_gpu_parallel.py
 ```
 
-![Strong-scaling measurements](docs/_static/readme/strong_scaling.png)
+![Strong-scaling measurements](docs/_static/readme/strong_scaling.webp)
 
 The measured speedup is 2.38x on four logical CPU devices and 1.95x on two
 PCIe-connected RTX A4000 GPUs, for four fixed reconnection cases. The

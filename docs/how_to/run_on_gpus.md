@@ -106,7 +106,7 @@ the case axis, runs three samples for each device count, and records the median
 execution time. This is strong scaling: the total numerical workload does not
 grow with the device count.
 
-```{image} ../_static/readme/strong_scaling.png
+```{image} ../_static/readme/strong_scaling.webp
 :alt: MHX CPU and GPU reconnection-ensemble strong scaling
 :width: 900px
 ```
