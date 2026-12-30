@@ -30,7 +30,6 @@ examples/gallery/13_alfven_collision_3d.py
 
 # Do not ignore documentation figures and movies.
 !docs/**/*.png
-!docs/**/*.webp
 !docs/**/*.jpg
 !docs/**/*.jpeg
 !docs/**/*.svg
