@@ -1643,3 +1643,506 @@ def plot_timing_summary(
     fig.savefig(output_path, dpi=220)
     plt.close(fig)
     return output_path
+
+
+def plot_kelvin_helmholtz_entropy(
+    primary_history: dict[str, np.ndarray],
+    comparison_history: dict[str, np.ndarray],
+    path: str | Path,
+) -> Path:
+    """Plot primary vs resolution-comparison Kelvin-Helmholtz passive-dye entropy."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(6.4, 4.0), constrained_layout=True)
+    ax.plot(primary_history["time"], primary_history["entropy"], "o-", label="primary")
+    ax.plot(
+        comparison_history["time"],
+        comparison_history["entropy"],
+        "s--",
+        label="resolution comparison",
+    )
+    ax.set_xlabel("time")
+    ax.set_ylabel(r"$\int -c\log c\,dA$")
+    ax.set_title("Kelvin--Helmholtz passive-dye entropy")
+    ax.grid(True, alpha=0.25)
+    ax.legend(frameon=False)
+    fig.savefig(output_path, dpi=220)
+    plt.close(fig)
+    return output_path
+
+
+def plot_kelvin_helmholtz_snapshots(
+    history: dict[str, np.ndarray],
+    path: str | Path,
+) -> Path:
+    """Plot initial, midpoint, and final Kelvin-Helmholtz dye and vorticity snapshots."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    frame_indices = [0, history["dye"].shape[0] // 2, history["dye"].shape[0] - 1]
+    fig, axes = plt.subplots(2, 3, figsize=(12.0, 7.0), constrained_layout=True)
+    nx, ny = history["dye"].shape[1], history["dye"].shape[2]
+    aspect = ny / nx
+    extent = (0.0, 1.0, 0.0, 1.0)
+    omega_max = max(float(np.max(np.abs(history["omega"]))), np.finfo(np.float64).eps)
+    for column, frame_index in enumerate(frame_indices):
+        dye_image = axes[0, column].imshow(
+            history["dye"][frame_index].T,
+            origin="lower",
+            cmap="RdBu_r",
+            vmin=0.0,
+            vmax=1.0,
+            extent=extent,
+            aspect=aspect,
+        )
+        axes[0, column].set_title(f"Dye Concentration (t={history['time'][frame_index]:.2f})")
+        axes[0, column].set_xlabel("x / Lx")
+        axes[0, column].set_ylabel("z / Lz")
+        fig.colorbar(dye_image, ax=axes[0, column], shrink=0.72, label="Concentration (c)")
+        omega_image = axes[1, column].imshow(
+            history["omega"][frame_index].T,
+            origin="lower",
+            cmap="RdBu_r",
+            vmin=-omega_max,
+            vmax=omega_max,
+            extent=extent,
+            aspect=aspect,
+        )
+        axes[1, column].set_title(f"Vorticity (t={history['time'][frame_index]:.2f})")
+        axes[1, column].set_xlabel("x / Lx")
+        axes[1, column].set_ylabel("z / Lz")
+        fig.colorbar(omega_image, ax=axes[1, column], shrink=0.72, label="Vorticity")
+    fig.suptitle("Smooth periodic Kelvin--Helmholtz validation snapshots")
+    fig.savefig(output_path, dpi=220)
+    plt.close(fig)
+    return output_path
+
+
+def plot_kelvin_helmholtz_compressible_minima(
+    history: dict[str, np.ndarray], path: str | Path
+) -> Path:
+    """Plot compressible Kelvin-Helmholtz dye entropy and density/pressure minima."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 2, figsize=(9.2, 3.6), constrained_layout=True)
+    axes[0].plot(history["time"], history["dye_entropy"], "o-")
+    axes[0].set_title("Compressible dye entropy")
+    axes[0].set_xlabel("time")
+    axes[0].set_ylabel(r"$\int -c\log c\,dA$")
+    axes[0].grid(True, alpha=0.25)
+    axes[1].plot(history["time"], history["density_min"], "o-", label=r"$\min \rho$")
+    axes[1].plot(history["time"], history["pressure_min"], "s--", label=r"$\min p$")
+    axes[1].set_title("Low-Mach positivity checks")
+    axes[1].set_xlabel("time")
+    axes[1].grid(True, alpha=0.25)
+    axes[1].legend(frameon=False)
+    fig.savefig(output_path, dpi=220)
+    plt.close(fig)
+    return output_path
+
+
+def write_kelvin_helmholtz_dye_gif(
+    history: dict[str, np.ndarray],
+    path: str | Path,
+    *,
+    max_frames: int = 36,
+) -> Path:
+    """Write a passive-dye evolution GIF for Kelvin-Helmholtz history."""
+    import imageio.v2 as imageio
+    from matplotlib import colormaps
+
+    from mhx.plotting.frames import sample_indices
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    indices = sample_indices(history["dye"].shape[0], max_frames)
+    colormap = colormaps["RdBu_r"]
+    frames = [
+        (255.0 * colormap(np.clip(field.T, 0.0, 1.0))[..., :3]).astype(np.uint8)
+        for field in history["dye"][indices]
+    ]
+    imageio.mimsave(output_path, frames, duration=90, loop=0, palettesize=48)
+    return output_path
+
+
+def plot_sweet_parker_histories(
+    t: np.ndarray, h: dict[str, np.ndarray], summary: dict, path: str | Path
+) -> Path:
+    """Plot the six-panel Sweet-Parker collapse diagnostics time series."""
+    import matplotlib.pyplot as plt
+
+    from mhx.diagnostics.sweet_parker import SWEET_PARKER_VERDICT_KEYS
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(2, 3, figsize=(14, 7), constrained_layout=True)
+    panels = [
+        ("|j_X|", [(np.abs(h["current_x"]), "|j_X|")], "linear"),
+        (
+            "sheet half-width / half-length / island width",
+            [
+                (h["delta"], "delta"),
+                (h["length_current"], "L_j"),
+                (h["length"], "L (outflow)"),
+                (h["island_width"], "W (island)"),
+            ],
+            "log",
+        ),
+        ("normalized rate E* = eta|j_X|/B_up^2", [(h["normalized_rate"], "E*")], "log"),
+        (
+            "flows",
+            [(h["v_inflow"], "v_in"), (h["v_outflow"], "v_out"), (h["b_upstream"], "B_up")],
+            "linear",
+        ),
+        (
+            "X-point opening angle [deg]",
+            [(h["opening_angle_deg"], "angle"), (h["tilt_deg"], "tilt")],
+            "linear",
+        ),
+        (
+            "X-points on sheet / delta/dx",
+            [(h["sheet_x_point_count"], "n_X"), (h["delta_over_dx"], "delta/dx")],
+            "log",
+        ),
+    ]
+    metrics = summary["metrics"]
+    window = metrics.get("window")
+    for axis, (title, series, scale) in zip(axes.flat, panels, strict=True):
+        for values, label in series:
+            axis.plot(t, values, label=label)
+        axis.set_title(title)
+        axis.set_yscale(scale)
+        axis.set_xlabel("t")
+        if "t_collapse_onset" in metrics:
+            axis.axvspan(
+                metrics["t_collapse_onset"], metrics["t_phase_end"], color="tab:orange", alpha=0.1
+            )
+        if window:
+            axis.axvspan(*window, color="tab:green", alpha=0.2)
+        if len(series) > 1:
+            axis.legend(fontsize=8)
+    checks = summary["checks"]
+    fig.suptitle(
+        "  ".join(f"{key}={checks.get(key)}" for key in SWEET_PARKER_VERDICT_KEYS)
+        + f"\nphase end: {metrics.get('phase_end_reason', 'n/a')};"
+        " orange = collapse phase, green = steady window"
+    )
+    fig.savefig(output_path, dpi=130)
+    plt.close(fig)
+    return output_path
+
+
+def plot_sweet_parker_snapshots(
+    times: list[float],
+    snapshots: list[np.ndarray],
+    lengths: tuple[float, float],
+    sheet_x: float,
+    path: str | Path,
+    *,
+    centred: bool,
+) -> Path:
+    """Plot stacked ``j_z`` current-sheet snapshots near ``x = sheet_x``."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    if not snapshots:
+        return output_path
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    nx = snapshots[0].shape[0]
+    dx = lengths[0] / nx
+    half = max(1, int(0.125 * lengths[0] / dx))
+    centre = int(sheet_x / dx)
+    rows = slice(max(0, centre - half), centre + half)
+    extent = (0.0, lengths[1], max(0, centre - half) * dx, (centre + half) * dx)
+    fig, axes = plt.subplots(len(snapshots), 1, figsize=(10, 1.8 * len(snapshots)), sharex=True)
+    for axis, t, field in zip(np.atleast_1d(axes), times, snapshots, strict=True):
+        crop = field[rows]
+        limit = max(float(np.max(np.abs(crop))), 1.0e-12)
+        axis.imshow(
+            crop,
+            origin="lower",
+            aspect="auto",
+            cmap="RdBu_r",
+            vmin=-limit,
+            vmax=limit,
+            extent=extent,
+        )
+        axis.set_ylabel(f"t={t:.1f}\nx", fontsize=8)
+    np.atleast_1d(axes)[-1].set_xlabel("y - y_X + Ly/2" if centred else "y")
+    fig.suptitle("j_z near the left sheet (x ~ Lx/4)")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=130)
+    plt.close(fig)
+    return output_path
+
+
+def write_sweet_parker_domain_gif(
+    frames: list[tuple[float, np.ndarray, np.ndarray]],
+    lengths: tuple[float, float],
+    path: str | Path,
+) -> Path:
+    """Write full-domain ``j_z`` frames with magnetic flux contours to a GIF."""
+    output_path = Path(path)
+    if not frames:
+        return output_path
+    import imageio.v2 as imageio
+    import matplotlib.pyplot as plt
+
+    from mhx.plotting.frames import capture_figure_rgba
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    nx, ny = frames[0][1].shape
+    x = (np.arange(nx) + 0.5) * lengths[0] / nx
+    y = (np.arange(ny) + 0.5) * lengths[1] / ny
+    height = float(np.clip(8.0 * lengths[0] / lengths[1] * 0.6, 4.0, 12.0))
+    images = []
+    for t, current, psi in frames:
+        current_f32 = current.astype(np.float32)
+        fig, axis = plt.subplots(figsize=(8.0, height), constrained_layout=True)
+        limit = max(float(np.max(np.abs(current_f32))), 1.0e-12)
+        image = axis.imshow(
+            current_f32,
+            origin="lower",
+            aspect="auto",
+            cmap="RdBu_r",
+            vmin=-limit,
+            vmax=limit,
+            extent=(0.0, lengths[1], 0.0, lengths[0]),
+        )
+        axis.contour(y, x, psi.astype(np.float32), levels=32, colors="k", linewidths=0.4)
+        axis.set_xlabel("y - y_X + Ly/2")
+        axis.set_ylabel("x")
+        axis.set_title(f"j_z with flux contours, t = {t:.1f}  (max |j_z| = {limit:.2f})")
+        fig.colorbar(image, ax=axis, shrink=0.85)
+        images.append(capture_figure_rgba(fig, rgb_only=True))
+        plt.close(fig)
+    imageio.mimsave(output_path, images, duration=0.08)
+    return output_path
+
+
+def plot_optimization_loss_curve(
+    loss_curves: list[tuple[np.ndarray, str, str]],
+    path: str | Path,
+    *,
+    xlabel: str = "Optimization Step",
+    ylabel: str = "loss",
+    title: str = "Optimization loss history",
+    reference_level: float | None = None,
+    reference_label: str = "noise level",
+) -> Path:
+    """Plot one or more semilogy optimization loss curves."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    has_labels = False
+    for values, style, label in loss_curves:
+        kwargs: dict[str, object] = {"linewidth": 2} if style == "-" else {"ms": 4}
+        if label:
+            kwargs["label"] = label
+            has_labels = True
+        ax.semilogy(values, style, **kwargs)
+    if reference_level is not None:
+        ax.axhline(reference_level, color="0.5", lw=1, label=reference_label)
+        has_labels = True
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.grid(True, which="both", ls="--", alpha=0.5)
+    if has_labels:
+        ax.legend(frameon=False)
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_parameter_scan(
+    name: str, values: np.ndarray, losses: np.ndarray, outdir: str | Path
+) -> Path:
+    """Plot 1D parameter scan loss curve and save ``scan_<name>_vs_loss.png``."""
+    import matplotlib.pyplot as plt
+
+    output_dir = Path(outdir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(values, losses, "o-", linewidth=2)
+    ax.set_xlabel(name)
+    ax.set_ylabel("MSE Loss")
+    ax.set_title(f"Parameter Scan: {name} vs Loss")
+    ax.grid(True, ls="--", alpha=0.7)
+    if float(np.min(losses)) > 0.0:
+        ax.set_yscale("log")
+    path = output_dir / f"scan_{name}_vs_loss.png"
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return path
+
+
+def plot_probe_time_series(
+    times: np.ndarray,
+    probes_obs: np.ndarray,
+    probes_uniform: np.ndarray,
+    probes_opt: np.ndarray,
+    probe_indices: list[int],
+    path: str | Path,
+    *,
+    channel: int = 1,
+) -> Path:
+    """Plot 2x2 probe time-series comparison (target, uniform, optimized)."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), constrained_layout=True)
+    for axis, probe in zip(axes.flat, probe_indices, strict=False):
+        axis.plot(times, probes_obs[:, probe, channel], "ko", ms=4, label="target (obs)")
+        axis.plot(times, probes_uniform[:, probe, channel], "b--", label="uniform eta")
+        axis.plot(times, probes_opt[:, probe, channel], "r-", label="optimized eta")
+        axis.set_title(f"j_z at probe {probe}")
+        axis.set_xlabel("t")
+        axis.legend(frameon=False, fontsize="small")
+    fig.suptitle("Current-density probe time series")
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def plot_field_pair(
+    left: np.ndarray,
+    right: np.ndarray,
+    *,
+    left_title: str,
+    right_title: str,
+    extent: tuple[float, float, float, float],
+    path: str | Path,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    cmap: str = "viridis",
+    colorbar_label: str = "",
+) -> Path:
+    """Plot two 2D fields side by side with a shared colour bar."""
+    import matplotlib.pyplot as plt
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), constrained_layout=True)
+    axes[0].imshow(left.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent)
+    axes[0].set_title(left_title)
+    im = axes[1].imshow(right.T, origin="lower", cmap=cmap, vmin=vmin, vmax=vmax, extent=extent)
+    axes[1].set_title(right_title)
+    fig.colorbar(im, ax=axes, shrink=0.85, label=colorbar_label)
+    fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return output_path
+
+
+def render_field_comparison_gif(
+    stacks: list[tuple[str, np.ndarray]],
+    times: np.ndarray,
+    lengths: tuple[float, float],
+    path: str | Path,
+    *,
+    max_frames: int = 16,
+    colorbar_label: str = r"$j_z$",
+    duration: int = 140,
+) -> Path:
+    """Render a multi-panel synchronized field evolution GIF."""
+    import imageio.v2 as imageio
+    import matplotlib.pyplot as plt
+
+    from mhx.plotting.frames import capture_figure_rgba, sample_indices
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    indices = sample_indices(stacks[0][1].shape[0], max_frames)
+    vmax = max(
+        max(float(np.max(np.abs(stack))) for _, stack in stacks),
+        np.finfo(np.float64).tiny,
+    )
+    fig, axes = plt.subplots(
+        1, len(stacks), figsize=(4.5 * len(stacks), 4.2), constrained_layout=True
+    )
+    extent = (0.0, lengths[0], 0.0, lengths[1])
+    images = []
+    for axis, (label, stack) in zip(np.atleast_1d(axes).flat, stacks, strict=True):
+        im = axis.imshow(
+            stack[0].T, origin="lower", cmap="RdBu_r", vmin=-vmax, vmax=vmax, extent=extent
+        )
+        axis.set_title(label)
+        images.append(im)
+    fig.colorbar(images[0], ax=axes, shrink=0.85, label=colorbar_label)
+    frames = []
+    for index in indices:
+        for im, (_, stack) in zip(images, stacks, strict=True):
+            im.set_data(stack[index].T)
+        fig.suptitle(f"t = {times[index]:.2f}")
+        frames.append(capture_figure_rgba(fig))
+    plt.close(fig)
+    imageio.mimsave(output_path, frames, duration=duration, loop=0)
+    return output_path
+
+
+def render_side_by_side_vorticity_gif(
+    left_frames: np.ndarray | list[np.ndarray],
+    right_frames: list[np.ndarray],
+    domain_size: float,
+    path: str | Path,
+    *,
+    left_title: str,
+    right_title_fn,
+    left_title_fn=None,
+    fps: int = 10,
+) -> Path:
+    """Render a two-panel vorticity GIF (static or time-varying left panel vs animated right)."""
+    import imageio.v2 as imageio
+    import matplotlib.pyplot as plt
+
+    from mhx.plotting.frames import capture_figure_rgba
+
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    static_left = isinstance(left_frames, np.ndarray) and left_frames.ndim == 2
+    ref_field = left_frames if static_left else left_frames[-1]
+    vmax = max(float(np.max(np.abs(ref_field))), np.finfo(float).eps)
+    extent = (0.0, domain_size, 0.0, domain_size)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
+    im_left = axes[0].imshow(
+        (left_frames if static_left else left_frames[0]).T,
+        origin="lower",
+        cmap="RdBu_r",
+        vmin=-vmax,
+        vmax=vmax,
+        extent=extent,
+    )
+    im_right = axes[1].imshow(
+        right_frames[0].T,
+        origin="lower",
+        cmap="RdBu_r",
+        vmin=-vmax,
+        vmax=vmax,
+        extent=extent,
+    )
+    axes[0].set_title(left_title)
+    for axis in axes:
+        axis.set_xlabel("x")
+        axis.set_ylabel("y")
+    fig.colorbar(im_left, ax=axes, shrink=0.75, label=r"Vorticity ($\omega$)")
+    frames = []
+    total = len(right_frames)
+    for i, right_field in enumerate(right_frames):
+        if not static_left:
+            im_left.set_data(left_frames[i].T)
+        if left_title_fn is not None:
+            axes[0].set_title(left_title_fn(i, total))
+        im_right.set_data(right_field.T)
+        axes[1].set_title(right_title_fn(i, total))
+        frames.append(capture_figure_rgba(fig))
+    plt.close(fig)
+    imageio.mimsave(output_path, frames, duration=1000.0 / fps, loop=0)
+    return output_path

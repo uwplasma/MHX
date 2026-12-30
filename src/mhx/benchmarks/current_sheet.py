@@ -3507,3 +3507,170 @@ def _validate_double_harris_parameter_sweep_inputs(
         raise ValueError("max_relative_growth_rate_spread must be positive")
     if max_relative_max_growth_spread <= 0.0:
         raise ValueError("max_relative_max_growth_spread must be positive")
+
+
+# ---------------------------------------------------------------------------
+# Spatially varying effective-resistivity forward model & H-anomaly helpers
+# ---------------------------------------------------------------------------
+
+
+def gaussian_blob_state(
+    grid: CartesianGrid, amplitude: float, sigma: float, center: tuple[float, float]
+) -> ReducedMHDState:
+    """Return a localized Gaussian flux structure with zero initial flow."""
+    x, y = grid.mesh()
+    radius2 = (x - center[0]) ** 2 + (y - center[1]) ** 2
+    psi = amplitude * jnp.exp(-radius2 / (2.0 * sigma**2))
+    return ReducedMHDState(psi=psi, omega=jnp.zeros_like(psi))
+
+
+def field_eta_rhs(
+    state: ReducedMHDState,
+    eta_field: jnp.ndarray,
+    viscosity: float,
+    lengths: tuple[float, float],
+) -> ReducedMHDState:
+    """Reduced-MHD RHS with a 2D resistivity field ``eta(x, y)``."""
+    from mhx.equations.reduced_mhd import poisson_bracket, stream_function
+    from mhx.numerics.spectral import laplacian
+
+    phi = stream_function(state.omega, lengths=lengths)
+    lap_psi = laplacian(state.psi, lengths=lengths)
+    lap_omega = laplacian(state.omega, lengths=lengths)
+    dpsi = -poisson_bracket(phi, state.psi, lengths=lengths) + eta_field * lap_psi
+    domega = (
+        -poisson_bracket(phi, state.omega, lengths=lengths)
+        + poisson_bracket(state.psi, lap_psi, lengths=lengths)
+        + viscosity * lap_omega
+    )
+    return ReducedMHDState(psi=dpsi, omega=domega)
+
+
+def advance_field_eta_block(
+    state: ReducedMHDState,
+    eta_field: jnp.ndarray,
+    viscosity: float,
+    lengths: tuple[float, float],
+    dt: float,
+    steps: int,
+) -> ReducedMHDState:
+    """Advance ``steps`` explicit RK4 steps with a fixed 2D resistivity field."""
+
+    def step_fn(carry: ReducedMHDState, _: object) -> tuple[ReducedMHDState, None]:
+        s = carry
+        k1 = field_eta_rhs(s, eta_field, viscosity, lengths)
+        s2 = ReducedMHDState(psi=s.psi + 0.5 * dt * k1.psi, omega=s.omega + 0.5 * dt * k1.omega)
+        k2 = field_eta_rhs(s2, eta_field, viscosity, lengths)
+        s3 = ReducedMHDState(psi=s.psi + 0.5 * dt * k2.psi, omega=s.omega + 0.5 * dt * k2.omega)
+        k3 = field_eta_rhs(s3, eta_field, viscosity, lengths)
+        s4 = ReducedMHDState(psi=s.psi + dt * k3.psi, omega=s.omega + dt * k3.omega)
+        k4 = field_eta_rhs(s4, eta_field, viscosity, lengths)
+        psi_next = s.psi + (dt / 6.0) * (k1.psi + 2.0 * k2.psi + 2.0 * k3.psi + k4.psi)
+        omega_next = s.omega + (dt / 6.0) * (
+            k1.omega + 2.0 * k2.omega + 2.0 * k3.omega + k4.omega
+        )
+        return ReducedMHDState(psi=psi_next, omega=omega_next), None
+
+    final, _ = jax.lax.scan(step_fn, state, None, length=steps)
+    return final
+
+
+def simulate_field_eta_fields(
+    eta_field: jnp.ndarray,
+    viscosity: float,
+    lengths: tuple[float, float],
+    dt: float,
+    steps_per_obs: int,
+    num_obs: int,
+    psi0: jnp.ndarray,
+    omega0: jnp.ndarray,
+) -> jnp.ndarray:
+    """Advance the spatial-resistivity solver and return ``psi`` at every observation time."""
+
+    def advance(state: ReducedMHDState, _: object) -> tuple[ReducedMHDState, jnp.ndarray]:
+        state = advance_field_eta_block(state, eta_field, viscosity, lengths, dt, steps_per_obs)
+        return state, state.psi
+
+    initial = ReducedMHDState(psi=psi0, omega=omega0)
+    _, psi_stack = jax.lax.scan(advance, initial, None, length=num_obs)
+    return jnp.concatenate([psi0[None], psi_stack])
+
+
+def simulate_field_eta_observables(
+    eta_field: jnp.ndarray,
+    viscosity: float,
+    lengths: tuple[float, float],
+    dt: float,
+    steps_per_obs: int,
+    num_obs: int,
+    probe_xy: jnp.ndarray,
+    psi0: jnp.ndarray,
+    omega0: jnp.ndarray,
+) -> jnp.ndarray:
+    """Return probe readings ``(num_obs + 1, K, 3)`` with channels ``[psi, j, eta*j]``."""
+    from functools import partial
+
+    from mhx.diagnostics.reduced_mhd import bilinear_sample_periodic
+
+    psi_stack = simulate_field_eta_fields(
+        eta_field, viscosity, lengths, dt, steps_per_obs, num_obs, psi0, omega0
+    )
+    j_stack = jax.vmap(partial(current_density, lengths=lengths))(psi_stack)
+    psi_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths))(psi_stack)
+    j_probes = jax.vmap(lambda f: bilinear_sample_periodic(f, probe_xy, lengths))(j_stack)
+    eta_probes = bilinear_sample_periodic(eta_field, probe_xy, lengths)
+    eta_j_probes = eta_probes[None, :] * j_probes
+    return jnp.stack([psi_probes, j_probes, eta_j_probes], axis=-1)
+
+
+def build_h_eta_field(
+    theta: jnp.ndarray,
+    mesh: tuple[jnp.ndarray, jnp.ndarray],
+    lengths: tuple[float, float],
+    det_center: tuple[float, float],
+    eta0: float,
+    sigma_min: float,
+) -> jnp.ndarray:
+    """Return ``eta0 + A * H(x, y)`` where ``H`` is built from three Gaussian bars."""
+    amplitude = jnp.clip(theta[0], min=0.0)
+    dx = jnp.clip(theta[1], -lengths[0] / 4.0, lengths[0] / 4.0)
+    dy = jnp.clip(theta[2], -lengths[1] / 4.0, lengths[1] / 4.0)
+    d = jnp.clip(theta[3], min=sigma_min)
+    sw = jnp.clip(theta[4], min=sigma_min)
+    sh = jnp.clip(theta[5], min=sigma_min)
+    s_len = jnp.clip(theta[6], min=sigma_min)
+    st = jnp.clip(theta[7], min=sigma_min)
+    cx = det_center[0] + dx
+    cy = det_center[1] + dy
+    x, y = mesh
+
+    def vertical_bar(center_x: jnp.ndarray) -> jnp.ndarray:
+        return jnp.exp(
+            -(((x - center_x) ** 2) / (2.0 * sw**2) + ((y - cy) ** 2) / (2.0 * sh**2))
+        )
+
+    crossbar = jnp.exp(-(((x - cx) ** 2) / (2.0 * s_len**2) + ((y - cy) ** 2) / (2.0 * st**2)))
+    return eta0 + amplitude * (vertical_bar(cx - d) + vertical_bar(cx + d) + crossbar)
+
+
+def h_truth_theta(
+    a: float, d: float, sw: float, sh: float, s_len: float, st: float
+) -> jnp.ndarray:
+    """Return the truth H parameter vector, centered on the structure."""
+    return jnp.asarray([a, 0.0, 0.0, d, sw, sh, s_len, st], dtype=jnp.float64)
+
+
+def decode_h_eta_params(
+    theta: jnp.ndarray, det_center: tuple[float, float], lengths: tuple[float, float]
+) -> dict[str, float]:
+    """Return physical H-anomaly parameters for reporting."""
+    return {
+        "A": float(jnp.clip(theta[0], min=0.0)),
+        "cx": det_center[0] + float(jnp.clip(theta[1], -lengths[0] / 4.0, lengths[0] / 4.0)),
+        "cy": det_center[1] + float(jnp.clip(theta[2], -lengths[1] / 4.0, lengths[1] / 4.0)),
+        "d": float(jnp.clip(theta[3], min=0.0)),
+        "sw": float(jnp.clip(theta[4], min=0.0)),
+        "sh": float(jnp.clip(theta[5], min=0.0)),
+        "sL": float(jnp.clip(theta[6], min=0.0)),
+        "st": float(jnp.clip(theta[7], min=0.0)),
+    }

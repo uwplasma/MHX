@@ -351,3 +351,209 @@ def _count_prominent_maxima(values: np.ndarray, relative_tolerance: float = 1.0e
 def _argmax_distance(profile: np.ndarray, start: int, sign: int, reach: int) -> int:
     values = [profile[(start + sign * step) % profile.size] for step in range(reach + 1)]
     return int(np.argmax(values))
+
+
+SWEET_PARKER_HISTORY_KEYS = (
+    "current_x",
+    "reconnection_rate",
+    "normalized_rate",
+    "delta",
+    "length",
+    "length_current",
+    "b_upstream",
+    "v_inflow",
+    "v_outflow",
+    "opening_angle_deg",
+    "tilt_deg",
+    "sheet_x_point_count",
+    "island_width",
+    "delta_over_dx",
+    "lundquist",
+    "x_point_y",
+)
+
+SWEET_PARKER_VERDICT_KEYS = (
+    "x_point_collapse",
+    "steady_window_found",
+    "resolved",
+    "alfvenic_outflow",
+    "elongated_sheet",
+    "high_lundquist",
+)
+
+X_POINT_FLATTENING_FRACTION = 0.1
+
+
+def centring_shift(x_point_y: float, ny: int, dy: float) -> int:
+    """Return the ``y`` roll that moves the X-point to ``y = Ly/2``."""
+    if not np.isfinite(x_point_y):
+        return 0
+    return ny // 2 - round(x_point_y / dy)
+
+
+def assess_sweet_parker_collapse(
+    t: np.ndarray,
+    h: dict[str, np.ndarray],
+    *,
+    resistivity: float,
+    viscosity: float,
+    sheet_separation: float,
+    min_outflow_over_alfven: float = 0.5,
+    min_window_aspect_ratio: float = 10.0,
+    min_window_lundquist: float = 500.0,
+    x_point_flattening_fraction: float = X_POINT_FLATTENING_FRACTION,
+) -> dict:
+    """Assess X-point collapse, clean phase bounds, steady window, and SP consistency ratios."""
+    current = np.abs(h["current_x"])
+    delta = h["delta"]
+    metrics: dict[str, float | str | list[float] | None] = {}
+    checks: dict[str, bool] = {}
+
+    i_min = int(np.nanargmin(delta)) if np.any(np.isfinite(delta)) else 0
+    i_peak = int(np.nanargmax(current)) if np.any(np.isfinite(current)) else 0
+    delta0 = float(np.nanmax(delta[: i_min + 1]))
+    current0 = float(np.nanmin(current[: i_peak + 1]))
+    metrics["delta_reference"] = delta0
+    metrics["current_reference"] = current0
+    metrics["delta_min"] = float(delta[i_min])
+    metrics["t_delta_min"] = float(t[i_min])
+    metrics["thinning_ratio"] = float(delta[i_min] / delta0)
+    metrics["current_amplification"] = float(current[i_peak] / current0)
+    metrics["aspect_ratio_at_min_delta"] = float(h["length_current"][i_min] / delta[i_min])
+    checks["x_point_collapse"] = bool(
+        metrics["thinning_ratio"] <= 0.5
+        and metrics["current_amplification"] >= 2.0
+        and metrics["aspect_ratio_at_min_delta"] >= 5.0
+    )
+
+    i_weakest = int(np.nanargmin(current[: i_peak + 1]))
+    onset = np.flatnonzero(current[i_weakest:] >= 1.5 * current0)
+    window = None
+    for key in SWEET_PARKER_VERDICT_KEYS[1:]:
+        checks[key] = False
+    if onset.size:
+        start = i_weakest + int(onset[0])
+        angle = h["opening_angle_deg"]
+        running_max_angle = np.maximum.accumulate(np.nan_to_num(angle[start:]))
+        flattening = np.zeros(t.size, dtype=bool)
+        flattening[start:] = angle[start:] < x_point_flattening_fraction * running_max_angle
+        end_reasons = {
+            "x_point_flattening": flattening,
+            "secondary_x_point": h["sheet_x_point_count"] > 1,
+            "island_width": ~(h["island_width"] <= 0.5 * sheet_separation),
+            "current_drop": current < 1.5 * current0,
+        }
+        stop, reason = t.size, "end_of_run"
+        for name, flags in end_reasons.items():
+            hits = np.flatnonzero(flags[start:])
+            if hits.size and start + int(hits[0]) < stop:
+                stop, reason = start + int(hits[0]), name
+        metrics["t_collapse_onset"] = float(t[start])
+        metrics["t_phase_end"] = float(t[min(stop, t.size - 1)])
+        metrics["phase_end_reason"] = reason
+        phase = slice(start, stop)
+        transit = np.nanmedian(h["length"][phase] / h["b_upstream"][phase]) if stop > start else 0
+        metrics["alfven_transit"] = float(transit)
+        if np.isfinite(transit) and transit > 0.0:
+            window = select_steady_window(
+                t[phase],
+                h["reconnection_rate"][phase],
+                min_duration=3.0 * transit,
+                constraints=(h["delta"][phase], h["length"][phase], h["b_upstream"][phase]),
+            )
+    if window is not None:
+        in_window = (t >= window[0]) & (t <= window[1])
+        med = {key: float(np.nanmedian(values[in_window])) for key, values in h.items()}
+        checks["steady_window_found"] = True
+        checks["resolved"] = bool(np.nanmin(h["delta_over_dx"][in_window]) >= 8.0)
+        theory = sweet_parker_prediction(
+            resistivity=resistivity,
+            viscosity=viscosity,
+            length=med["length"],
+            b_upstream=med["b_upstream"],
+        )
+        outflow_over_alfven = med["v_outflow"] / med["b_upstream"]
+        aspect_ratio = med["length"] / med["delta"]
+        checks["alfvenic_outflow"] = bool(outflow_over_alfven >= min_outflow_over_alfven)
+        checks["elongated_sheet"] = bool(aspect_ratio >= min_window_aspect_ratio)
+        checks["high_lundquist"] = bool(theory["lundquist"] >= min_window_lundquist)
+        metrics.update(
+            {
+                "window": [window[0], window[1]],
+                "window_rate_cv": window[2],
+                "lundquist_window": theory["lundquist"],
+                "normalized_rate_window": med["normalized_rate"],
+                "ohm_ratio": med["reconnection_rate"] / (med["v_inflow"] * med["b_upstream"]),
+                "mass_ratio": (med["v_inflow"] * med["length"])
+                / (med["v_outflow"] * med["delta"]),
+                "outflow_over_alfven": outflow_over_alfven,
+                "aspect_ratio_window": aspect_ratio,
+                "delta_coefficient": med["delta"] / theory["delta"],
+                "rate_coefficient": med["normalized_rate"] / theory["normalized_rate"],
+                "length_ratio_outflow_over_current": med["length"] / med["length_current"],
+                "tilt_deg_window": med["tilt_deg"],
+                "island_width_over_separation_max": float(
+                    np.nanmax(h["island_width"][in_window]) / sheet_separation
+                ),
+                "delta_over_dx_window_min": float(np.nanmin(h["delta_over_dx"][in_window])),
+            }
+        )
+    return {"checks": checks, "metrics": metrics}
+
+
+def print_sweet_parker_verdict(summary: dict, outdir) -> None:
+    """Print the Sweet-Parker collapse check verdict and metrics JSON."""
+    import json
+
+    print("\n[collapse] ---- verdict ----")
+    for key in SWEET_PARKER_VERDICT_KEYS:
+        print(f"  {key:22s}: {summary['checks'].get(key)}")
+    print(json.dumps(summary["metrics"], indent=2))
+    print(f"[collapse] outputs in {outdir}")
+
+
+def replot_sweet_parker_collapse(run_dir) -> dict:
+    """Re-assess and re-plot a finished collapse run from ``histories.npz`` and ``summary.json``."""
+    import json
+    import math
+    from pathlib import Path
+
+    from mhx.plotting.reduced_mhd import (
+        plot_sweet_parker_histories,
+        plot_sweet_parker_snapshots,
+    )
+
+    directory = Path(run_dir)
+    summary_path = directory / "summary.json"
+    old = json.loads(summary_path.read_text(encoding="utf-8"))
+    with np.load(directory / "histories.npz") as data:
+        t = np.asarray(data["times"])
+        h = {
+            key: np.asarray(data[key]) if key in data.files else np.full(t.shape, np.nan)
+            for key in SWEET_PARKER_HISTORY_KEYS
+        }
+    old_lengths = old.get("lengths", [2.0 * math.pi, 4.0 * math.pi])
+    summary = assess_sweet_parker_collapse(
+        t,
+        h,
+        resistivity=old["resistivity"],
+        viscosity=old["viscosity"],
+        sheet_separation=old.get("sheet_separation", 0.5 * old_lengths[0]),
+    )
+    summary.update({key: value for key, value in old.items() if key not in summary})
+    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    plot_sweet_parker_histories(t, h, summary, directory / "histories.png")
+    snapshots_path = directory / "snapshots.npz"
+    if snapshots_path.exists():
+        with np.load(snapshots_path) as data:
+            lengths = tuple(float(value) for value in data["lengths"])
+            plot_sweet_parker_snapshots(
+                list(data["times"]),
+                list(data["current"]),
+                lengths,
+                0.25 * lengths[0],
+                directory / "current_snapshots.png",
+                centred="centred" in data.files,
+            )
+    print_sweet_parker_verdict(summary, directory)
+    return summary
