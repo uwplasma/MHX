@@ -13,8 +13,6 @@ import shutil
 import time
 from pathlib import Path
 
-from PIL import Image
-
 from mhx.benchmarks import (
     double_harris_seeded_long_run_presets,
     write_arnoldi_validation,
@@ -53,24 +51,11 @@ CONVERGENCE_FIT_WINDOW = (0.0, 4.0)  # growth-rate fit window of the convergence
 
 
 def publish(run_name, docs_dir, *names):
-    """Publish ``figures/<name>`` of one run into the docs folder.
-
-    PNG figures are converted to lossless WebP at ``docs_dir`` so docs links
-    stay up to date while raw benchmark outputs and GIFs keep their original
-    names and formats.
-    """
+    """Copy ``figures/<name>`` of one run into the docs folder."""
     docs_dir.mkdir(parents=True, exist_ok=True)
     for name in names:
-        src = RUN_ROOT / run_name / "figures" / name
-        if src.suffix.lower() == ".png":
-            dst = docs_dir / Path(name).with_suffix(".webp").name
-            with Image.open(src) as image:
-                image.save(dst, format="WEBP", lossless=True, method=6)
-            print(f"  converted {dst}", flush=True)
-        else:
-            dst = docs_dir / name
-            shutil.copy2(src, dst)
-            print(f"  copied {dst}", flush=True)
+        shutil.copy2(RUN_ROOT / run_name / "figures" / name, docs_dir / name)
+        print(f"  copied {docs_dir / name}", flush=True)
 
 
 # --- Run -------------------------------------------------------------------
