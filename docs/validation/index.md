@@ -53,7 +53,7 @@ $\partial_t\hat\psi_{\mathbf{k}} = -\eta|\mathbf{k}|^2\hat\psi_{\mathbf{k}}$,
 so the amplitude must follow $A_0\exp(-\eta|\mathbf{k}|^2 t)$ and the
 magnetic energy $E_B(0)\exp(-2\eta|\mathbf{k}|^2 t)$.
 
-![Exact resistive-decay relative errors](../_static/validation/exact_decay/decay_relative_error.webp)
+![Exact resistive-decay relative errors](../_static/validation/exact_decay/decay_relative_error.png)
 
 The unit test fails if amplitude, energy, fitted rate, monotonicity, or
 final-field L2 deviations exceed the documented tolerances. Run it yourself:
@@ -152,7 +152,7 @@ Expected files:
 - `outputs/benchmarks/linearized_rhs/linearized_rhs.npz`
 - `outputs/benchmarks/linearized_rhs/figures/linearized_rhs_errors.png`
 
-![Linearized RHS consistency](../_static/validation/linearized_rhs/linearized_rhs_errors.webp)
+![Linearized RHS consistency](../_static/validation/linearized_rhs/linearized_rhs_errors.png)
 
 ### Reduced-MHD linear eigenmode gate
 
@@ -188,7 +188,7 @@ Expected files:
 - `outputs/benchmarks/reduced_mhd_eigenmode/reduced_mhd_linear_eigenmode.npz`
 - `outputs/benchmarks/reduced_mhd_eigenmode/figures/reduced_mhd_linear_eigenmode_errors.png`
 
-![Reduced-MHD linear eigenmode gate](../_static/validation/reduced_mhd_eigenmode/reduced_mhd_linear_eigenmode_errors.webp)
+![Reduced-MHD linear eigenmode gate](../_static/validation/reduced_mhd_eigenmode/reduced_mhd_linear_eigenmode_errors.png)
 
 ### Nonzero cosine-equilibrium linearization gate
 
@@ -246,7 +246,7 @@ Expected files:
 - `outputs/benchmarks/cosine_equilibrium_linearization/cosine_equilibrium_linearization.npz`
 - `outputs/benchmarks/cosine_equilibrium_linearization/figures/cosine_equilibrium_linearization_errors.png`
 
-![Cosine-equilibrium linearization gate](../_static/validation/cosine_equilibrium_linearization/cosine_equilibrium_linearization_errors.webp)
+![Cosine-equilibrium linearization gate](../_static/validation/cosine_equilibrium_linearization/cosine_equilibrium_linearization_errors.png)
 
 ### Diffusion eigenvalue scaffold
 
@@ -284,7 +284,7 @@ Expected files:
 - `outputs/benchmarks/diffusion_eigenvalue/diffusion_eigenvalue.npz`
 - `outputs/benchmarks/diffusion_eigenvalue/figures/diffusion_eigenvalue_errors.png`
 
-![Diffusion eigenvalue gate](../_static/validation/diffusion_eigenvalue/diffusion_eigenvalue_errors.webp)
+![Diffusion eigenvalue gate](../_static/validation/diffusion_eigenvalue/diffusion_eigenvalue_errors.png)
 
 ### Power-iteration scaffold
 
@@ -330,7 +330,7 @@ Expected files:
 - `outputs/benchmarks/power_iteration/power_iteration_history.npz`
 - `outputs/benchmarks/power_iteration/figures/power_iteration_history.png`
 
-![Power-iteration convergence gate](../_static/validation/power_iteration/power_iteration_history.webp)
+![Power-iteration convergence gate](../_static/validation/power_iteration/power_iteration_history.png)
 
 ### Arnoldi Ritz-spectrum scaffold
 
@@ -378,7 +378,7 @@ Expected files:
 - `outputs/benchmarks/arnoldi/arnoldi_spectrum.npz`
 - `outputs/benchmarks/arnoldi/figures/arnoldi_ritz_values.png`
 
-![Arnoldi Ritz-spectrum gate](../_static/validation/arnoldi/arnoldi_ritz_values.webp)
+![Arnoldi Ritz-spectrum gate](../_static/validation/arnoldi/arnoldi_ritz_values.png)
 
 Additional source links:
 
@@ -428,7 +428,7 @@ Expected files:
 - `outputs/benchmarks/fkr_window/fkr_window.npz`
 - `outputs/benchmarks/fkr_window/figures/fkr_constant_psi_window.png`
 
-![FKR constant-psi regime window](../_static/validation/fkr_window/fkr_constant_psi_window.webp)
+![FKR constant-psi regime window](../_static/validation/fkr_window/fkr_constant_psi_window.png)
 
 ### FKR growth-rate gate
 
@@ -461,7 +461,7 @@ Expected files:
 - `outputs/benchmarks/fkr_growth_rate/fkr_growth_rate.npz`
 - `outputs/benchmarks/fkr_growth_rate/figures/fkr_growth_rate.png`
 
-![FKR growth-rate gate](../_static/validation/fkr_growth_rate/fkr_growth_rate.webp)
+![FKR growth-rate gate](../_static/validation/fkr_growth_rate/fkr_growth_rate.png)
 
 This is still an asymptotic growth-rate assembly gate, not a full resistive
 inner-layer or global eigenvalue solve. The direct eigenvalue gate below closes
@@ -510,7 +510,7 @@ Expected files:
 - `outputs/benchmarks/harris_delta_prime/harris_delta_prime.npz`
 - `outputs/benchmarks/harris_delta_prime/figures/harris_delta_prime.png`
 
-![Harris-sheet Delta-prime gate](../_static/validation/harris_delta_prime/harris_delta_prime.webp)
+![Harris-sheet Delta-prime gate](../_static/validation/harris_delta_prime/harris_delta_prime.png)
 
 ### Direct Harris-sheet tearing eigenvalue gate
 
@@ -591,7 +591,7 @@ Expected files:
 - `outputs/benchmarks/linear_tearing_eigenvalue/linear_tearing_eigenvalue.npz`
 - `outputs/benchmarks/linear_tearing_eigenvalue/figures/linear_tearing_eigenvalue.png`
 
-![Direct Harris-sheet tearing eigenvalue gate](../_static/validation/linear_tearing_eigenvalue/linear_tearing_eigenvalue.webp)
+![Direct Harris-sheet tearing eigenvalue gate](../_static/validation/linear_tearing_eigenvalue/linear_tearing_eigenvalue.png)
 
 This is a materially stronger tearing validation than the analytic scaling and
 outer-region gates, but it is still a single reference eigenproblem. It does not
@@ -669,7 +669,7 @@ Expected files:
 - `outputs/benchmarks/linear_tearing_dispersion/linear_tearing_dispersion.npz`
 - `outputs/benchmarks/linear_tearing_dispersion/figures/linear_tearing_dispersion.png`
 
-![Finite-domain Harris-sheet tearing dispersion gate](../_static/validation/linear_tearing_dispersion/linear_tearing_dispersion.webp)
+![Finite-domain Harris-sheet tearing dispersion gate](../_static/validation/linear_tearing_dispersion/linear_tearing_dispersion.png)
 
 The damping rates of the two stable samples, $ka=1.1$ and $1.2$, are not converged
 in size: at $ka=1.1$ the rate is $-1.1\times10^{-4}$ on the default 576 points and
@@ -717,7 +717,7 @@ Expected files:
 - `outputs/benchmarks/linear_tearing_layer/linear_tearing_layer.npz`
 - `outputs/benchmarks/linear_tearing_layer/figures/linear_tearing_layer.png`
 
-![Harris-sheet tearing eigenfunction layer gate](../_static/validation/linear_tearing_layer/linear_tearing_layer.webp)
+![Harris-sheet tearing eigenfunction layer gate](../_static/validation/linear_tearing_layer/linear_tearing_layer.png)
 
 This gate is useful because it catches a different class of failure than a
 growth-rate check: an implementation can select a plausible eigenvalue while
@@ -770,7 +770,7 @@ Expected files:
 - `outputs/benchmarks/linear_tearing_timedomain/linear_tearing_timedomain.npz`
 - `outputs/benchmarks/linear_tearing_timedomain/figures/linear_tearing_timedomain.png`
 
-![Time-domain Harris-sheet tearing eigenmode replay](../_static/validation/linear_tearing_timedomain/linear_tearing_timedomain.webp)
+![Time-domain Harris-sheet tearing eigenmode replay](../_static/validation/linear_tearing_timedomain/linear_tearing_timedomain.png)
 
 ### Periodic current-sheet eigenvalue gate
 
@@ -820,7 +820,7 @@ Expected files:
 - `outputs/benchmarks/periodic_current_sheet_eigenvalue/periodic_current_sheet_eigenvalue.npz`
 - `outputs/benchmarks/periodic_current_sheet_eigenvalue/figures/periodic_current_sheet_spectrum.png`
 
-![Periodic current-sheet eigenvalue gate](../_static/validation/periodic_current_sheet_eigenvalue/periodic_current_sheet_spectrum.webp)
+![Periodic current-sheet eigenvalue gate](../_static/validation/periodic_current_sheet_eigenvalue/periodic_current_sheet_spectrum.png)
 
 ### Periodic current-sheet time-domain replay
 
@@ -864,7 +864,7 @@ Expected files:
 - `outputs/benchmarks/periodic_current_sheet_timedomain/periodic_current_sheet_timedomain.npz`
 - `outputs/benchmarks/periodic_current_sheet_timedomain/figures/periodic_current_sheet_timedomain.png`
 
-![Periodic current-sheet time-domain replay](../_static/validation/periodic_current_sheet_timedomain/periodic_current_sheet_timedomain.webp)
+![Periodic current-sheet time-domain replay](../_static/validation/periodic_current_sheet_timedomain/periodic_current_sheet_timedomain.png)
 
 ## Reconnection scaling theory gates
 
@@ -887,7 +887,7 @@ $$
 \delta/a \sim S_a^{-2/5}(ka)^{-2/5}(\Delta'a)^{1/5}.
 $$
 
-![FKR constant-psi scaling](../_static/validation/reconnection_scaling/fkr_scaling.webp)
+![FKR constant-psi scaling](../_static/validation/reconnection_scaling/fkr_scaling.png)
 
 For a Sweet-Parker current sheet, the Loureiro--Schekochihin--Cowley plasmoid
 theory predicts
@@ -896,7 +896,7 @@ $$
 \gamma_{\max}\tau_A \sim S^{1/4}, \qquad k_{\max}L \sim S^{3/8}.
 $$
 
-![Sweet-Parker plasmoid scaling](../_static/validation/reconnection_scaling/plasmoid_scaling.webp)
+![Sweet-Parker plasmoid scaling](../_static/validation/reconnection_scaling/plasmoid_scaling.png)
 
 For ideal tearing, MHX checks the Pucci--Velli aspect-ratio scaling
 
@@ -904,7 +904,7 @@ $$
 a/L \sim S^{-1/3}.
 $$
 
-![Ideal-tearing scaling](../_static/validation/reconnection_scaling/ideal_tearing_scaling.webp)
+![Ideal-tearing scaling](../_static/validation/reconnection_scaling/ideal_tearing_scaling.png)
 
 Run the scaling gates:
 

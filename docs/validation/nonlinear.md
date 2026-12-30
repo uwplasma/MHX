@@ -87,7 +87,7 @@ rate of at least $10^{-4}$ on each sheet, bounded total-energy growth, and the
 expected summary/movie artifacts. A version 1 history has one flux for both
 sheets, so there the two limits apply to that flux only.
 
-![Forced turbulent reconnection readiness matrix](../_static/validation/forced_turbulent_reconnection_readiness/figures/promotion_matrix.webp)
+![Forced turbulent reconnection readiness matrix](../_static/validation/forced_turbulent_reconnection_readiness/figures/promotion_matrix.png)
 
 These examples are literature-anchored to 2-D MHD turbulence and
 turbulent-reconnection studies, including the current-sheet/turbulence
@@ -145,7 +145,7 @@ Expected files:
 - `outputs/benchmarks/periodic_current_sheet_nonlinear_bridge/periodic_current_sheet_nonlinear_bridge.npz`
 - `outputs/benchmarks/periodic_current_sheet_nonlinear_bridge/figures/periodic_current_sheet_nonlinear_bridge.png`
 
-![Nonlinear current-sheet differentiability bridge](../_static/validation/periodic_current_sheet_nonlinear_bridge/periodic_current_sheet_nonlinear_bridge.webp)
+![Nonlinear current-sheet differentiability bridge](../_static/validation/periodic_current_sheet_nonlinear_bridge/periodic_current_sheet_nonlinear_bridge.png)
 
 ## Nonlinear reduced-MHD energy budget
 
@@ -190,7 +190,7 @@ Expected files:
 - `outputs/benchmarks/nonlinear_energy_budget/nonlinear_energy_budget.npz`
 - `outputs/benchmarks/nonlinear_energy_budget/figures/nonlinear_energy_budget.png`
 
-![Nonlinear reduced-MHD energy budget](../_static/validation/nonlinear_energy_budget/nonlinear_energy_budget.webp)
+![Nonlinear reduced-MHD energy budget](../_static/validation/nonlinear_energy_budget/nonlinear_energy_budget.png)
 
 This is the most important nonlinear solver gate currently in MHX. It supports
 claims about nonlinear reduced-MHD consistency, but it still does not validate
@@ -258,7 +258,7 @@ Expected files:
 - `outputs/benchmarks/periodic_double_harris_nonlinear_growth/periodic_double_harris_nonlinear_growth.npz`
 - `outputs/benchmarks/periodic_double_harris_nonlinear_growth/figures/periodic_double_harris_nonlinear_growth.png`
 
-![Periodic double-Harris nonlinear growth gate](../_static/validation/periodic_double_harris_nonlinear_growth/periodic_double_harris_nonlinear_growth.webp)
+![Periodic double-Harris nonlinear growth gate](../_static/validation/periodic_double_harris_nonlinear_growth/periodic_double_harris_nonlinear_growth.png)
 
 ### Seeded double-Harris long-run validation
 
@@ -336,7 +336,7 @@ This writes `promotion/promotion_readiness.json`,
 Passing means the run is convergence-backed validation evidence; it still does
 not authorize Rutherford, Sweet--Parker, or plasmoid production claims.
 
-![Seeded periodic double-Harris nonlinear long run](../_static/validation/periodic_double_harris_seeded_long_run/figures/periodic_double_harris_seeded_long_run.webp)
+![Seeded periodic double-Harris nonlinear long run](../_static/validation/periodic_double_harris_seeded_long_run/figures/periodic_double_harris_seeded_long_run.png)
 
 The historical flux and current-density movies are not embedded here
 because the total-field view is dominated by the static equilibrium; the
@@ -385,9 +385,9 @@ Expected files:
 - `outputs/benchmarks/periodic_double_harris_convergence/periodic_double_harris_convergence.npz`
 - `outputs/benchmarks/periodic_double_harris_convergence/figures/periodic_double_harris_convergence.png`
 
-![Seeded periodic double-Harris convergence evidence](../_static/validation/periodic_double_harris_convergence/periodic_double_harris_convergence.webp)
+![Seeded periodic double-Harris convergence evidence](../_static/validation/periodic_double_harris_convergence/periodic_double_harris_convergence.png)
 
-![Medium GPU-assisted double-Harris convergence sweep](../_static/validation/long_runs/double_harris_convergence_gpu_n32_48_64_t16/periodic_double_harris_convergence.webp)
+![Medium GPU-assisted double-Harris convergence sweep](../_static/validation/long_runs/double_harris_convergence_gpu_n32_48_64_t16/periodic_double_harris_convergence.png)
 
 ### Seeded double-Harris parameter sweeps
 
@@ -427,7 +427,7 @@ Expected files:
 - `outputs/benchmarks/periodic_double_harris_parameter_sweep/periodic_double_harris_parameter_sweep.npz`
 - `outputs/benchmarks/periodic_double_harris_parameter_sweep/figures/periodic_double_harris_parameter_sweep.png`
 
-![Seeded periodic double-Harris parameter sweep](../_static/validation/periodic_double_harris_parameter_sweep/periodic_double_harris_parameter_sweep.webp)
+![Seeded periodic double-Harris parameter sweep](../_static/validation/periodic_double_harris_parameter_sweep/periodic_double_harris_parameter_sweep.png)
 
 Source anchors:
 
