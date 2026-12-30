@@ -121,8 +121,7 @@ Look up every public class, function, and CLI command.
 
 ## Cite
 
-Use the release tag or commit SHA when you cite a run. Citation metadata is in
-[`CITATION.cff`](https://github.com/uwplasma/MHX/blob/main/CITATION.cff).
+Use the release tag or commit SHA when you cite a run.
 
 ```{toctree}
 :hidden:
