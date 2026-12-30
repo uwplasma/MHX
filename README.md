@@ -191,5 +191,4 @@ python -m pytest
 sphinx-build -W -b html docs docs/_build/html
 ```
 
-Use the release tag or commit SHA when you cite a run. Provisional citation
-metadata is in [`CITATION.cff`](CITATION.cff).
+Use the release tag or commit SHA when you cite a run.
