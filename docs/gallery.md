@@ -95,9 +95,7 @@ shock-capturing results.
 ```
 
 Current density in decaying reduced-MHD turbulence {cite}`biskamp2003` at
-256 x 256 to $t=10$, from a gate-passing validation run. Its evidence is
-committed under
-[`_static/validation/decaying_turbulence_256_t10/`](https://github.com/uwplasma/MHX/tree/main/docs/_static/validation/decaying_turbulence_256_t10):
+256 x 256 to $t=10$, from a gate-passing validation run:
 
 ```bash
 mhx benchmark decaying-turbulence --outdir outputs/turbulence --nx 256 --ny 256 --t-end 10 --dt 0.004 --movies
