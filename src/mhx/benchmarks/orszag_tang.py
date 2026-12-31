@@ -492,3 +492,47 @@ def _validate_inputs(
         raise ValueError("min_vorticity_high_k_growth must be non-negative")
     if max_magnetic_divergence_linf <= 0.0:
         raise ValueError("max_magnetic_divergence_linf must be positive")
+
+
+def modified_orszag_tang_initial_state(
+    theta: jnp.ndarray, grid: CartesianGrid
+) -> ReducedMHDState:
+    """Return a four-parameter modified Orszag-Tang reduced-MHD initial state."""
+    x, y = grid.mesh()
+    lx, ly = grid.lengths
+    kx = 2.0 * jnp.pi / lx
+    ky = 2.0 * jnp.pi / ly
+    p0, p1, p2, p3 = theta
+    psi = 0.2 * (p0 * (1.0 / ky) * jnp.cos(ky * y) + p1 * (0.5 / kx) * jnp.cos(2.0 * kx * x))
+    omega = 0.2 * (p2 * kx * jnp.cos(kx * x) + p3 * ky * jnp.cos(ky * y))
+    return ReducedMHDState(psi=psi, omega=omega)
+
+
+def run_orszag_tang_parameter_scan(
+    theta_index: int | None,
+    true_value: float,
+    evolve_fn,
+    params: ReducedMHDParams,
+    target_state: ReducedMHDState,
+    true_theta: jnp.ndarray,
+    num_points: int,
+    relative_range: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sweep one parameter around its true value and return ``(values, mse_losses)``."""
+    values = np.linspace(
+        true_value * (1.0 - relative_range), true_value * (1.0 + relative_range), num_points
+    )
+    losses = []
+    for v in values:
+        if theta_index is None:
+            scan_params = ReducedMHDParams(resistivity=float(v), viscosity=params.viscosity)
+            theta = true_theta
+        else:
+            scan_params = params
+            theta = true_theta.at[theta_index].set(jnp.asarray(v))
+        state = evolve_fn(theta, scan_params)
+        loss = jnp.mean((state.psi - target_state.psi) ** 2) + jnp.mean(
+            (state.omega - target_state.omega) ** 2
+        )
+        losses.append(float(loss))
+    return values, np.asarray(losses)

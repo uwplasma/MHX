@@ -501,3 +501,83 @@ def _divergence_error_diagnostics(context: DiagnosticContext) -> dict[str, Any]:
 def _iter_states(states: ReducedMHDState):
     for index in range(states.psi.shape[0]):
         yield ReducedMHDState(psi=states.psi[index], omega=states.omega[index])
+
+
+def bilinear_sample_periodic(
+    field: jnp.ndarray,
+    points: jnp.ndarray,
+    lengths: tuple[float, float],
+    lower: tuple[float, float] = (0.0, 0.0),
+) -> jnp.ndarray:
+    """Bilinearly interpolate a 2D periodic ``field`` at ``points`` (differentiable in JAX)."""
+    nx, ny = field.shape
+    fx = (points[:, 0] - lower[0]) / lengths[0] * nx - 0.5
+    fy = (points[:, 1] - lower[1]) / lengths[1] * ny - 0.5
+    x0 = jnp.floor(fx).astype(jnp.int32)
+    y0 = jnp.floor(fy).astype(jnp.int32)
+    x1 = x0 + 1
+    y1 = y0 + 1
+    tx = fx - x0
+    ty = fy - y0
+    x0 = x0 % nx
+    x1 = x1 % nx
+    y0 = y0 % ny
+    y1 = y1 % ny
+    return (
+        (1.0 - tx) * (1.0 - ty) * field[x0, y0]
+        + tx * (1.0 - ty) * field[x1, y0]
+        + (1.0 - tx) * ty * field[x0, y1]
+        + tx * ty * field[x1, y1]
+    )
+
+
+def make_probe_grid(
+    center: tuple[float, float], grid: Any, extent: int = 4, spacing: float = 2.0
+) -> jnp.ndarray:
+    """Return a ``(2*extent + 1)^2`` probe grid around ``center``."""
+    dx, dy = grid.spacing
+    offsets_x = jnp.arange(-extent, extent + 1) * spacing * dx
+    offsets_y = jnp.arange(-extent, extent + 1) * spacing * dy
+    ox, oy = jnp.meshgrid(offsets_x, offsets_y, indexing="ij")
+    return jnp.stack([center[0] + ox.ravel(), center[1] + oy.ravel()], axis=-1)
+
+
+def make_full_probe_grid(grid: Any, n: int = 10) -> jnp.ndarray:
+    """Return an ``n x n`` probe grid spanning most of the periodic box."""
+    lower_x, lower_y = grid.lower
+    fraction = jnp.linspace(0.08, 0.92, n)
+    ox, oy = jnp.meshgrid(fraction, fraction, indexing="ij")
+    return jnp.stack(
+        [lower_x + ox.ravel() * grid.lengths[0], lower_y + oy.ravel() * grid.lengths[1]],
+        axis=-1,
+    )
+
+
+def add_probe_noise(
+    probes_clean: jnp.ndarray, noise_rel: float, seed: int
+) -> tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray]:
+    """Add per-channel Gaussian noise and return ``(obs, clean, probes_sigma)``.
+
+    ``probes_sigma`` is ``noise_rel`` times each channel's standard deviation (or
+    ``1e-3`` times it when ``noise_rel == 0`` so readings keep a sensible weight).
+    """
+    probes_sigma = (noise_rel or 1.0e-3) * jnp.maximum(
+        jnp.std(probes_clean, axis=(0, 1)), 1.0e-12
+    )
+    if noise_rel == 0.0:
+        return probes_clean, probes_clean, probes_sigma
+    key = jax.random.PRNGKey(seed)
+    noise = probes_sigma[None, None, :] * jax.random.normal(key, probes_clean.shape)
+    return probes_clean + noise, probes_clean, probes_sigma
+
+
+def print_parameter_scan_table(
+    name: str, values: Any, losses: Any, true_value: float
+) -> None:
+    """Print a parameter-vs-loss scan table and the value attaining minimum loss."""
+    i_min = int(jnp.argmin(jnp.asarray(losses)))
+    print(f"\n--- Scan: {name} vs Loss ---")
+    print(f"{'value':>12s} {'loss':>14s}")
+    for v, loss_val in zip(values, losses, strict=False):
+        print(f"{v:12.6g} {loss_val:14.6e}")
+    print(f"Minimum loss at {name} = {values[i_min]:.6g} (true value {true_value:.6g})")

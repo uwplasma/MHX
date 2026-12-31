@@ -27,3 +27,10 @@ def sample_indices(frame_count: int, maximum: int) -> list[int]:
     if frame_count <= maximum:
         return list(range(frame_count))
     return np.unique(np.linspace(0, frame_count - 1, maximum, dtype=int)).tolist()
+
+
+def capture_figure_rgba(fig, *, rgb_only: bool = False) -> np.ndarray:
+    """Render ``fig`` and return an uint8 RGBA (or RGB) frame copy."""
+    fig.canvas.draw()
+    rgba = np.asarray(fig.canvas.buffer_rgba(), dtype=np.uint8)
+    return rgba[..., :3].copy() if rgb_only else rgba.copy()
